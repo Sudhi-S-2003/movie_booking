@@ -20,6 +20,7 @@ import axios, {
 } from 'axios';
 import { useAuthStore } from '../../store/authStore.js';
 import { env } from '../../config/env.js';
+import { currentPortal, portalPath, portalHeaderValue, handleResolvedPortal, goToPortal } from '../../features/tenancy/tenant.js';
 
 export const API_URL = env.VITE_API_URL;
 
@@ -56,8 +57,24 @@ axiosClient.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  // Every request is scoped to the reseller portal in the URL (/<code>/...).
+  config.headers['X-Reseller'] = portalHeaderValue();
   return config;
 });
+
+/**
+ * WRONG_PORTAL: the account belongs to another reseller's portal. Send the
+ * user there to sign in (signing out locally if the session was active).
+ */
+const redirectToHomePortal = (error: AxiosError<{ code?: string; details?: { resellerCode?: string } }>) => {
+  const body = error.response?.data;
+  if (error.response?.status !== 403 || body?.code !== 'WRONG_PORTAL') return false;
+  const home = body.details?.resellerCode;
+  const isLoginCall = String(error.config?.url ?? '').includes('/auth/login');
+  if (!isLoginCall) useAuthStore.getState().logout();
+  goToPortal(home, '/login');
+  return true;
+};
 
 /**
  * We skip the auto-redirect to /login when the user is on a signed-URL
@@ -71,6 +88,28 @@ const isSignedChatContext = (): boolean => {
   const { pathname, search } = window.location;
   if (!pathname.startsWith('/chat/')) return false;
   return new URLSearchParams(search).has('signature');
+};
+
+let refreshInFlight: Promise<string> | null = null;
+
+/**
+ * Exchange the refresh token for a new access token (single-flight: concurrent
+ * callers — HTTP retries and the socket manager — share one request). Rejects
+ * when there is no refresh token or the server refuses it; the caller decides
+ * whether that means logout.
+ */
+export const refreshAccessToken = (): Promise<string> => {
+  if (refreshInFlight) return refreshInFlight;
+  const refreshToken = useAuthStore.getState().refreshToken;
+  if (!refreshToken) return Promise.reject(new Error('No refresh token'));
+  refreshInFlight = axios
+    .post<{ success: boolean; token: string; refreshToken: string; user: any }>(`${API_URL}/auth/refresh`, { refreshToken })
+    .then(({ data }) => {
+      useAuthStore.getState().setAuth(data.user, data.token, data.refreshToken);
+      return data.token;
+    })
+    .finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
 };
 
 let isRefreshing = false;
@@ -88,9 +127,17 @@ const processQueue = (error: any, token: string | null = null) => {
 };
 
 axiosClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Unknown/inactive reseller in the URL → continue on the default portal.
+    handleResolvedPortal(response.headers['x-reseller-resolved'] as string | undefined);
+    return response;
+  },
   async (error: AxiosError<{ message?: string; errors?: Record<string, string> }>) => {
     const originalRequest = error.config as any;
+    handleResolvedPortal(error.response?.headers?.['x-reseller-resolved'] as string | undefined);
+    if (redirectToHomePortal(error as AxiosError<{ code?: string; details?: { resellerCode?: string } }>)) {
+      return Promise.reject(error);
+    }
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isSignedChatContext()) {
@@ -120,21 +167,14 @@ axiosClient.interceptors.response.use(
       if (!refreshToken) {
         useAuthStore.getState().logout();
         if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-          window.location.href = '/login';
+          window.location.href = portalPath(currentPortal.code, '/login');
         }
         return Promise.reject(error);
       }
 
       try {
-        const response = await axios.post<{ success: boolean; token: string; refreshToken: string; user: any }>(
-          `${API_URL}/auth/refresh`,
-          { refreshToken }
-        );
+        const newAccessToken = await refreshAccessToken();
 
-        const { token: newAccessToken, refreshToken: newRefreshToken, user } = response.data;
-        
-        useAuthStore.getState().setAuth(user, newAccessToken, newRefreshToken);
-        
         processQueue(null, newAccessToken);
         
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
@@ -143,7 +183,7 @@ axiosClient.interceptors.response.use(
         processQueue(refreshError, null);
         useAuthStore.getState().logout();
         if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-          window.location.href = '/login';
+          window.location.href = portalPath(currentPortal.code, '/login');
         }
         return Promise.reject(refreshError);
       } finally {

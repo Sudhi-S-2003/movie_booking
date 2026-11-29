@@ -1,145 +1,71 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
+import { Check } from 'lucide-react';
 import { SITE_CONFIG } from '../config/site.config.js';
-import { usePlatformStats } from '../hooks/usePlatformStats.js';
-import { formatCountCompact } from '../utils/format.js';
+import { useBrandName } from '../features/tenancy/useTenant.js';
+import { usePublishedTheme } from '../features/theme/useTheme.js';
+import { BrandMark } from '../components/sidebar/BrandMark.js';
 
+const COPY: Record<string, { title: string; subtitle: string }> = {
+  '/login': { title: 'Welcome back', subtitle: 'Sign in to your account to continue.' },
+  '/register': { title: 'Create your account', subtitle: 'It only takes a minute to get started.' },
+};
+
+/**
+ * Sign-in / sign-up shell. Branding (logo, name, tagline, banner image and
+ * colours) comes from the portal's published theme.
+ */
 export const AuthLayout = () => {
-  const location = useLocation();
-  const { stats, loading: statsLoading } = usePlatformStats();
-  
-  const isLogin = location.pathname === '/login';
-
-  const title = isLogin ? 'Welcome' : 'Join';
-  const highlightText = isLogin ? 'Back' : 'Us Now';
-  const subtitle = isLogin ? 'Enter your details to access your account' : 'Start your cinematic journey with us';
+  const { pathname } = useLocation();
+  const brand = useBrandName();
+  const { data: theme } = usePublishedTheme();
+  const copy = COPY[pathname] ?? { title: 'Account access', subtitle: 'Follow the steps below to continue.' };
+  const heroImage = theme?.hero.image || SITE_CONFIG.assets.authBackground;
 
   return (
-    <div className="min-h-screen bg-[#020617] flex overflow-hidden selection:bg-accent-blue/30 selection:text-white">
-      {/* Left: Hero Section */}
-      <div className="hidden lg:flex lg:w-1/2 relative bg-black overflow-hidden group">
-        <motion.div 
-          initial={{ scale: 1.1, opacity: 0 }}
-          animate={{ scale: 1, opacity: 0.6 }}
-          transition={{ duration: 1.5, ease: "easeOut" }}
-          className="absolute inset-0 z-0 group-hover:scale-105 transition-transform duration-[20s] ease-out"
-          style={{
-            backgroundImage: `url("${SITE_CONFIG.assets.authBackground}")`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-tr from-[#020617] via-black/40 to-transparent z-10" />
-        
-        {/* Decorative Light Beams */}
-        <div className="absolute top-0 left-0 w-full h-full overflow-hidden z-15 pointer-events-none">
-          <div className="absolute -top-[10%] -left-[10%] w-[40%] h-[120%] bg-accent-blue/5 blur-[100px] rotate-12" />
-          <div className="absolute -bottom-[10%] -right-[10%] w-[40%] h-[120%] bg-accent-pink/5 blur-[100px] -rotate-12" />
+    <div className="flex min-h-[100dvh] bg-background text-ink">
+      {/* Brand panel (desktop) */}
+      <aside className="relative hidden overflow-hidden bg-header lg:flex lg:w-[46%] xl:w-1/2">
+        <div className="absolute inset-0 bg-cover bg-center opacity-35" style={{ backgroundImage: `url("${heroImage}")` }} aria-hidden />
+        <div className="absolute inset-0 bg-gradient-to-t from-header via-header/70 to-header/30" aria-hidden />
+        <div className="relative z-10 flex w-full flex-col justify-between p-12 xl:p-16">
+          <BrandMark />
+          <div className="max-w-md space-y-6">
+            <h2 className="text-4xl leading-tight text-ink xl:text-[2.75rem]">
+              {theme?.brand.tagline || 'One account for every service'}
+            </h2>
+            <p className="text-base leading-relaxed text-muted">
+              Messaging, chatbots, secure sign-in, developer tools and more. Turn on what you need and pay only for what you use.
+            </p>
+            <ul className="space-y-3 text-sm text-ink/85">
+              {['Prepaid wallet or monthly invoice', 'Turn services on and off at any time', 'Two-step verification and passkeys'].map((t) => (
+                <li key={t} className="flex items-center gap-3">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/20 text-primary"><Check className="h-3 w-3" aria-hidden /></span>
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="text-xs text-muted">© {SITE_CONFIG.year} {brand}</p>
         </div>
+      </aside>
 
-        <div className="relative z-20 w-full p-20 flex flex-col justify-between">
-          <Link to="/" className="text-3xl font-bold tracking-tighter text-white group/logo flex items-center gap-2">
-            <span className="w-8 h-8 bg-gradient-to-br from-accent-pink to-accent-purple rounded-lg flex items-center justify-center text-sm">{SITE_CONFIG.shortName}</span>
-            <span>{SITE_CONFIG.firstName.toUpperCase()}<span className="text-accent-pink group-hover/logo:text-accent-blue transition-colors duration-500">{SITE_CONFIG.lastName.toUpperCase()}</span></span>
-          </Link>
-
-          <div className="space-y-8">
-            <motion.div
-              initial={{ opacity: 0, x: -50 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.3, duration: 0.8 }}
-              className="space-y-6"
-            >
-              <div className="w-20 h-1.5 bg-gradient-to-r from-accent-pink to-accent-purple rounded-full" />
-              <h2 className="text-5xl font-bold text-white leading-[1.1] tracking-tighter">
-                The Future of <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent-blue via-accent-purple to-accent-pink animate-gradient-x">Cinema Browsing</span>
-              </h2>
-              <p className="text-xl text-gray-400 max-w-md font-medium leading-relaxed">
-                Join our premium community and experience movies like never before. Seamless booking, real-time updates, and exclusive access.
-              </p>
+      {/* Form */}
+      <main className="custom-scrollbar relative flex flex-1 items-start justify-center overflow-y-auto px-5 py-10 sm:items-center sm:px-10">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_100%_at_50%_0%,color-mix(in_oklab,var(--color-primary)_14%,transparent),transparent)]" aria-hidden />
+        <div className="relative w-full max-w-[420px]">
+          <div className="mb-10 lg:hidden"><BrandMark /></div>
+          <motion.div key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mb-8 space-y-1.5">
+            <h1 className="text-[1.75rem] text-ink">{copy.title}</h1>
+            <p className="text-[0.9375rem] text-muted">{copy.subtitle}</p>
+          </motion.div>
+          <AnimatePresence mode="wait">
+            <motion.div key={pathname} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -8 }} transition={{ duration: 0.2 }}>
+              <Outlet />
             </motion.div>
-
-            <div className="flex gap-16 text-white/40">
-              <div className="space-y-2">
-                <p className="text-4xl font-bold text-white tracking-tighter">
-                  {statsLoading ? '...' : formatCountCompact(stats?.users ?? 0) || SITE_CONFIG.stats.users}
-                </p>
-                <p className="text-xs font-bold uppercase tracking-wide text-accent-blue">Active Users</p>
-              </div>
-              <div className="h-16 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" />
-              <div className="space-y-2">
-                <p className="text-4xl font-bold text-white tracking-tighter">
-                  {statsLoading ? '...' : formatCountCompact(stats?.theatres ?? 0) || SITE_CONFIG.stats.partners}
-                </p>
-                <p className="text-xs font-bold uppercase tracking-wide text-accent-pink">Cinema Partners</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-6">
-            <p className="text-xs font-bold text-gray-600 uppercase tracking-wide">© {SITE_CONFIG.year} {SITE_CONFIG.author}</p>
-            <div className="h-px flex-1 bg-white/5" />
-          </div>
+          </AnimatePresence>
         </div>
-      </div>
-
-      {/* Right: Auth Section */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-6 sm:p-12 relative overflow-y-auto overflow-x-hidden custom-scrollbar">
-        {/* Animated Background Blobs */}
-        <div className="absolute top-1/4 right-1/4 w-[500px] h-[500px] bg-accent-blue/10 rounded-full blur-[150px] animate-pulse pointer-events-none" />
-        <div className="absolute bottom-1/4 left-1/4 w-[500px] h-[500px] bg-accent-pink/10 rounded-full blur-[150px] animate-pulse delay-1000 pointer-events-none" />
-
-        <motion.div 
-          initial={{ opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="w-full max-w-md relative z-10 py-12"
-        >
-          <div className="space-y-8">
-            {/* Header */}
-            <div className="space-y-6">
-              <div className="lg:hidden mb-12">
-                 <Link to="/" className="text-2xl font-bold tracking-tighter text-white flex items-center gap-2">
-                  <div className="w-6 h-6 bg-gradient-to-br from-accent-pink to-accent-purple rounded flex items-center justify-center text-xs">{SITE_CONFIG.shortName}</div>
-                  <span>{SITE_CONFIG.firstName.toUpperCase()}<span className="text-accent-pink">{SITE_CONFIG.lastName.toUpperCase()}</span></span>
-                </Link>
-              </div>
-              
-              <div className="space-y-2">
-                <motion.div 
-                  key={location.pathname}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="space-y-2"
-                >
-                  <h1 className="text-4xl font-bold text-white tracking-tighter uppercase leading-none">
-                    {title} <br />
-                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent-blue to-accent-purple">{highlightText}</span>
-                  </h1>
-                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wider leading-relaxed max-w-[280px]">
-                    {subtitle}
-                  </p>
-                </motion.div>
-              </div>
-            </div>
-
-            <div className="relative min-h-[400px]">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={location.pathname}
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  <Outlet />
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </div>
-        </motion.div>
-      </div>
+      </main>
     </div>
   );
 };

@@ -68,9 +68,14 @@ export interface MeResponse {
 export interface MoviesListQuery {
   page?: number;
   limit?: number;
+  /** now-showing | upcoming | archived; omit for every status. */
   status?: string;
+  /** One or more genres, comma-separated. */
   genre?: string;
+  /** One or more languages, comma-separated. */
+  language?: string;
   search?: string;
+  /** Title, cast, crew, tag or genre contains this text. */
   q?: string;
   minimal?: boolean;
 }
@@ -88,7 +93,7 @@ export interface MovieResponse {
 }
 
 export interface ToggleInterestResponse {
-  interestedUsers: ID[];
+  interestedCount: number;
   isInterested: boolean;
 }
 
@@ -110,8 +115,7 @@ export interface ShowtimesListResponse {
 }
 
 export interface LockSeatResponse {
-  reservation?: SeatReservation;
-  reservations?: SeatReservation[];
+  reservations: SeatReservation[];
 }
 
 export interface UnlockSeatResponse {
@@ -274,9 +278,13 @@ export interface IssueResponse {
 export interface IssuesListQuery {
   page?: number;
   limit?: number;
-  status?: IssueStatus;
-  priority?: IssuePriority;
+  /** One status or a comma-separated list, e.g. "OPEN,IN_PROGRESS". */
+  status?: IssueStatus | string;
+  /** One priority or a comma-separated list, e.g. "HIGH,CRITICAL". */
+  priority?: IssuePriority | string;
   category?: string;
+  /** Title contains, or a full ticket id. */
+  q?: string;
 }
 
 export interface IssuesListResponse {

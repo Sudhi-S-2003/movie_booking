@@ -43,7 +43,8 @@ export const canManageUser = (actor: AccessSubject, target: AccessSubject): bool
   if (idOf(actor._id) === idOf(target._id)) return false;
   if (actor.role === UserRole.SUPER_ADMIN) return true;
   if (actor.role === UserRole.ADMIN) return !isStaff(target);
-  if (actor.role === UserRole.RESELLER) return isInSubtree(actor, target);
+  // Resellers manage only end users in their own subtree — never other resellers.
+  if (actor.role === UserRole.RESELLER) return target.role === UserRole.USER && isInSubtree(actor, target);
   return false;
 };
 

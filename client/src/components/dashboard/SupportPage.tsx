@@ -1,36 +1,25 @@
 import React from 'react';
-import { DashboardPage } from './DashboardPage.js';
-import { IssueSuite } from '../support/IssueSuite.js';
+import { IssueSuite } from '../../features/support/components/IssueSuite.js';
 
 interface SupportPageProps {
   title?: string;
-  accent?: string;
-  accentColor?: string;
   subtitle?: string;
-  icon?: React.ReactNode;
   adminMode?: boolean;
   contextMetadata?: Record<string, any>;
 }
 
+/**
+ * Help-desk layout: the ticket list + thread own the full viewport-bounded
+ * area provided by DashboardLayout (FILL_VIEWPORT). The page title lives in
+ * the list pane header instead of a separate PageHeader/card wrapper.
+ */
 export const SupportPage: React.FC<SupportPageProps> = ({
-  title = 'Support',
-  accent = 'Hub',
-  accentColor = 'text-accent-purple',
+  title = 'Help and support',
   subtitle = 'Get help with your bookings and account.',
-  icon,
   adminMode = false,
   contextMetadata,
 }) => (
-  <DashboardPage
-    title={title}
-    accent={accent}
-    accentColor={accentColor}
-    subtitle={subtitle}
-    icon={icon}
-    variant="contained"
-  >
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white/[0.02] border border-white/[0.06] p-5 rounded-2xl">
-      <IssueSuite adminMode={adminMode} contextMetadata={contextMetadata} />
-    </div>
-  </DashboardPage>
+  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <IssueSuite adminMode={adminMode} contextMetadata={contextMetadata} title={title} subtitle={subtitle} />
+  </div>
 );

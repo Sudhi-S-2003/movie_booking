@@ -7,7 +7,6 @@ import { useNotificationAudio } from './useNotificationAudio.js';
 import { useBrowserNotification } from './useBrowserNotification.js';
 
 export const useNotificationSocket = () => {
-  const socketInitialized = useRef(false);
   const showToast = useNotificationStore(state => state.showToast);
   const { playNotificationSound } = useNotificationAudio();
   const { showBrowserNotification } = useBrowserNotification();
@@ -27,7 +26,7 @@ export const useNotificationSocket = () => {
 
     // 1. Play Audio
     if (!isSilent) {
-      playNotificationSound();
+      playNotificationSound(String(payload.type ?? '').toUpperCase().includes('CHAT') || String(payload.type ?? '').toUpperCase().includes('MESSAGE') ? 'message' : 'notification');
     }
 
     // 2. Show In-App Toast
@@ -39,45 +38,16 @@ export const useNotificationSocket = () => {
     }
   }, [playNotificationSound, showToast, showBrowserNotification]);
 
-  useEffect(() => {
-    if (!socketInitialized.current) {
-      notificationSocket.connect();
-      socketInitialized.current = true;
-      console.log('📡 [NOTIFICATION] Socket initialized');
-    }
+  // Subscribe once; the handler ref keeps the latest callbacks without resubscribing.
+  const handlerRef = useRef(handleIncomingNotification);
+  handlerRef.current = handleIncomingNotification;
+  useEffect(() => notificationSocket.on<NotificationPayload>('notification_received', (p) => handlerRef.current(p)), []);
 
-    const unsubscribe = notificationSocket.subscribe(handleIncomingNotification);
-
-    // Aggressive Reconnection Strategy for Background/Sleeping Tabs
-    const handleWakeUp = () => {
-      // If the browser froze the tab and dropped the connection in the background, force a reconnect instantly
-      if (!notificationSocket.isConnected) {
-        console.log('📡 [NOTIFICATION] Waking up from background - forcing socket reconnect');
-        notificationSocket.connect();
-      }
-    };
-
-    window.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') handleWakeUp();
-    });
-    window.addEventListener('online', handleWakeUp);
-
-    return () => {
-      unsubscribe();
-      window.removeEventListener('visibilitychange', handleWakeUp);
-      window.removeEventListener('online', handleWakeUp);
-    };
-  }, [handleIncomingNotification]);
-
-  // Handle Auth Transition
+  // Connected only while signed in; the manager handles token refresh/reconnect.
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
-  const userId = useAuthStore(state => state.user?.id);
-
   useEffect(() => {
-    if (isAuthenticated && userId) {
-      console.log('📡 [NOTIFICATION] Re-syncing socket for user session:', userId);
-      notificationSocket.disconnect();
-      notificationSocket.connect();
-    }
-  }, [isAuthenticated, userId]);
+    if (!isAuthenticated) return;
+    notificationSocket.connect();
+    return () => notificationSocket.disconnect();
+  }, [isAuthenticated]);
 };

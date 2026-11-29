@@ -1,110 +1,46 @@
-# CinemaConnect (Move-Booking) Client
+# Nexus Platform client
 
-Welcome to the frontend application for the CinemaConnect platform! This React + TypeScript + Vite project provides the user interface for booking movies, chatting, managing subscriptions, and much more.
+The React client for the platform described in the [root README](../README.md): the platform console, reseller
+portals (`/<code>/*`), chat, billing, the movie booking screens and the developer tools.
 
-## Table of Contents
-- [Features](#features)
-- [Prerequisites](#prerequisites)
-- [Getting Started](#getting-started)
-- [Available Scripts](#available-scripts)
-- [API Interaction (cURL Examples)](#api-interaction-curl-examples)
-- [Environment Variables](#environment-variables)
+React 19, TypeScript, Vite, React Router 7, TanStack Query, Zustand and Tailwind CSS 4. Realtime features use
+Socket.io.
 
-## Features
+## Run it
 
-- **Modern UI:** Built with React 19, Tailwind CSS, and Framer Motion.
-- **Real-Time Chat:** Integrated Socket.io for real-time messaging and notifications.
-- **Subscriptions:** Full subscription management UI with tier-based access limits.
-- **Fast Build Times:** Uses Vite for lightning-fast HMR and optimized production builds.
+Start the API first (see the root README), then:
 
-## Prerequisites
-
-Make sure you have the following installed on your local machine:
-- [Node.js](https://nodejs.org/en/) (v18 or higher recommended)
-- `npm` (v9 or higher recommended)
-
-## Getting Started
-
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-
-2. **Run the development server:**
-   ```bash
-   npm run dev
-   ```
-   This will start the local development server, typically at `http://localhost:5173`.
-
-3. **Build for production:**
-   ```bash
-   npm run build
-   ```
-   This compiles TypeScript and builds the optimized assets into the `dist` folder.
-
-## Available Scripts
-
-- `npm run dev` - Starts the Vite development server.
-- `npm run build` - Type-checks the code and creates a production build.
-- `npm run lint` - Runs ESLint to check for code quality issues.
-- `npm run preview` - Previews the production build locally.
-
-## API Interaction (cURL Examples)
-
-While the client uses `axios` and `react-query` to interact with the backend, you can test the backend API directly using `curl`. Here are some helpful examples to get you started:
-
-### 1. Check Server Health
-Verify that the backend server is running and responding.
 ```bash
-curl -X GET http://localhost:5000/api/health
+cp .env.example .env
+npm install
+npm run dev        # http://localhost:5173
 ```
 
-### 2. User Login
-Authenticate a user and receive a JWT token.
-```bash
-curl -X POST http://localhost:5000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"identifier": "user@example.com", "password": "yourpassword"}'
-```
-*Note: Make sure to extract the `token` from the JSON response to use in authenticated requests.*
+| Variable | What it is |
+| :--- | :--- |
+| `VITE_BASE_URL` | The API's address, for example `http://localhost:5000` |
+| `VITE_APP_NAME` | The brand shown in the UI (resellers can white-label it) |
+| `VITE_APP_ENV` | `development` or `production` |
+| `VITE_SUPPORT_EMAIL` | Shown on help and error pages |
 
-### 3. Fetch User Profile
-Retrieve the profile of the currently logged-in user.
-```bash
-curl -X GET http://localhost:5000/api/auth/me \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN"
-```
+## Scripts
 
-### 4. Fetch Conversations
-List all chat conversations for the authenticated user.
-```bash
-curl -X GET "http://localhost:5000/api/chat/conversations?limit=10" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN"
-```
+| Script | What it does |
+| :--- | :--- |
+| `npm run dev` | Vite dev server with hot reload |
+| `npm run build` | Type-check (`tsc -b`) and build to `dist/` |
+| `npm run preview` | Serve the production build |
 
-### 5. Create Public Chat Conversation (Body Payload)
-Create a new public chat conversation by passing the API key and secret in the JSON body.
-```bash
-curl -X POST "http://localhost:5000/api/public/chat/conversation" \
-  -H "Content-Type: application/json" \
-  -d "{\"apiKey\":\"ak_2a****\",\"apiSecret\":\"as_yFC0-*****\",\"name\":\"Jane Cooper\",\"email\":\"jane@example.com\",\"expiryMinutes\":6000}"
+## Where things are
+
+```
+src/
+  features/      one folder per area: auth, billing, chat, chatbot, movies, support, platform, tenancy …
+  services/api/  typed API clients, one per backend module
+  store/         Zustand stores
+  hooks/         shared hooks
+  components/    shared UI
 ```
 
-### 6. Create Public Chat Conversation (Header Authentication)
-Create a new public chat conversation by passing the API credentials in the request headers.
-```bash
-curl -X POST "http://localhost:5000/api/public/chat/conversation" \
-  -H "Content-Type: application/json" \
-  -H "x-api-key: ak_2a****" \
-  -H "x-api-secret: as_yFC0-*****" \
-  -d "{\"name\":\"Jane Cooper\",\"email\":\"jane@example.com\",\"expiryMinutes\":6000}"
-```
-
-## Environment Variables
-
-To configure the client properly, create a `.env` file in the root of the `client` directory:
-
-```env
-VITE_API_BASE_URL=http://localhost:5000/api
-VITE_SOCKET_URL=http://localhost:5000
-```
+The chatbot builder's screens are explained in [CHATBOT_README.md](CHATBOT_README.md). API and realtime contracts are
+in [docs/](../docs/).

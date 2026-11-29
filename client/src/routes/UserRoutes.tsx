@@ -1,9 +1,9 @@
 import { Route, Navigate } from 'react-router-dom';
-import { UserBookings } from '../pages/dashboards/user/UserBookings.js';
-import { UserStats } from '../pages/dashboards/user/UserStats.js';
-import { UserSupport } from '../pages/dashboards/user/UserSupport.js';
+import { UserBookings } from '../features/movies/pages/UserBookings.js';
+import { UserStats } from '../features/movies/pages/UserStats.js';
+import { UserSupport } from '../features/support/pages/UserSupport.js';
 import { UserLayout } from '../layouts/UserLayout.js';
-import { ProtectedRoute } from '../components/auth/ProtectedRoute.js';
+import { ProtectedRoute } from '../features/auth/components/ProtectedRoute.js';
 import { CommonDashboardRoutes } from './CommonDashboardRoutes.js';
 
 export const UserRoutes = () => (

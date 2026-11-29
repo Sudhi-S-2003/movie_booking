@@ -1,15 +1,57 @@
 @import "tailwindcss";
 
+/*
+ * ── Design tokens ────────────────────────────────────────────────────────
+ * Every colour, font and radius the UI uses comes from these variables.
+ * A reseller's published theme overrides them at runtime on <html>
+ * (features/theme/applyTheme.ts), so one stylesheet serves every portal.
+ *
+ * Legacy names (accent-blue/pink/purple, sky-*) alias the semantic tokens so
+ * existing pages follow the theme too.
+ */
 @theme {
-  --color-background: #0a0a0c;
-  --color-surface: #111114;
-  
-  --color-accent-pink: #ff2d55;
-  --color-accent-blue: #1fb6ff;
-  --color-accent-purple: #6d28d9;
+  /* Brand */
+  --color-primary: #3b82f6;
+  --color-primary-fg: #ffffff;
+  --color-secondary: #ec4899;
+  --color-accent: #8b5cf6;
+
+  /* Surfaces & text */
+  --color-background: #0b0d12;
+  --color-surface: #141821;
+  --color-surface-2: #1b2030;
+  --color-header: #0f1219;
+  --color-footer: #0f1219;
+  --color-ink: #f5f7fb;
+  --color-muted: #94a3b8;
+  --color-line: rgb(255 255 255 / 0.08);
+
+  /* Buttons */
+  --color-button: #2563eb;
+  --color-button-fg: #ffffff;
+
+  /* Legacy aliases */
+  --color-accent-blue: var(--color-primary);
+  --color-accent-pink: var(--color-secondary);
+  --color-accent-purple: var(--color-accent);
+  --color-sky-300: color-mix(in oklab, var(--color-primary) 55%, white);
+  --color-sky-400: color-mix(in oklab, var(--color-primary) 80%, white);
+  --color-sky-500: var(--color-primary);
+  --color-white: var(--color-ink);
 
   --color-slate-900: #0f172a;
   --color-slate-950: #020617;
+
+  /* Typography */
+  --font-sans: var(--font-body);
+  --font-body: 'Inter', 'Noto Color Emoji', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-heading);
+  --font-heading: 'Inter', 'Noto Color Emoji', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-weight-heading: 700;
+
+  /* Shape */
+  --radius-ui: 0.625rem;   /* inputs, buttons */
+  --radius-card: 1rem;     /* panels, cards */
 
   --animate-slow-zoom: slowZoom 20s ease-in-out infinite;
   @keyframes slowZoom {
@@ -43,8 +85,34 @@
 }
 
 @layer base {
+  html {
+    /* Theme base size (14–18px); every rem-based size scales with it. */
+    font-size: var(--theme-base-size, 100%);
+    -webkit-text-size-adjust: 100%;
+  }
+
   html, body {
-    @apply bg-background text-white antialiased font-sans selection:bg-accent-pink/30 selection:text-white h-full;
+    @apply bg-background text-ink antialiased font-sans selection:bg-primary/30 h-full;
+    font-feature-settings: 'cv11', 'ss01';
+    line-height: 1.55;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  /* Long unbroken strings (URLs, ids) must never blow out a layout. */
+  p, li, td, dd {
+    overflow-wrap: break-word;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
   
   button:not(:disabled) {

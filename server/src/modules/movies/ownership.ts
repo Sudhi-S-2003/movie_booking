@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 import type { Request } from 'express';
-import { Theatre } from '../../models/theatre.model.js';
-import { Screen } from '../../models/screen.model.js';
-import { Showtime } from '../../models/showtime.model.js';
+import { Theatre } from './models/theatre.model.js';
+import { Screen } from './models/screen.model.js';
+import { Showtime } from './models/showtime.model.js';
 import { isStaff } from '../access/access.service.js';
 
 /**

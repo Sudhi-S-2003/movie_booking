@@ -14,7 +14,7 @@ const ROLE_AREAS = ['/admin', '/user'] as const;
 const SHARED_SECTIONS = new Set([
   // 'pricing' is intentionally absent: /pricing is the public price list.
   'services', 'billing', 'account', 'customers', 'platform', 'applications', 'audit',
-  'chat', 'api-keys', 'api-docs', 'integrations', 'chatbots', 'security', 'settings',
+  'chat', 'api-keys', 'oauth-apps', 'api-docs', 'integrations', 'chatbots', 'security', 'settings',
 ]);
 
 /** Root-level public routes under shared names that must not be redirected. */

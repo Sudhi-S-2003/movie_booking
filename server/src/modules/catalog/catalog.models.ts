@@ -15,9 +15,22 @@ export interface IService {
   basePrice: number;
   unitLabel: string;
   sortOrder: number;
+  /** Optional per-tier base prices (integer micros per unit); see ServiceDefinition. */
+  priceTiers: IPriceTier[];
   createdAt: Date;
   updatedAt: Date;
 }
+
+export interface IPriceTier { key: string; label: string; basePrice: number }
+
+const PriceTierSchema = new Schema<IPriceTier>(
+  {
+    key: { type: String, required: true },
+    label: { type: String, required: true, maxlength: 60 },
+    basePrice: { type: Number, required: true, min: 0, validate: Number.isInteger },
+  },
+  { _id: false },
+);
 
 const ServiceSchema = new Schema<IService>(
   {
@@ -30,6 +43,7 @@ const ServiceSchema = new Schema<IService>(
     basePrice: { type: Number, required: true, min: 0, validate: Number.isInteger },
     unitLabel: { type: String, required: true },
     sortOrder: { type: Number, default: 0 },
+    priceTiers: { type: [PriceTierSchema], default: [] },
   },
   { timestamps: true },
 );

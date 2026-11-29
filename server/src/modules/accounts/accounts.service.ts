@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import type { Request } from 'express';
 import { User } from '../../models/user.model.js';
-import { Session } from '../../models/session.model.js';
+import { Session } from '../auth/models/session.model.js';
 import { AuthProvider, UserRole, UserStatus } from '../../constants/enums.js';
 import type { IUser } from '../../interfaces/models.interface.js';
 import { Errors } from '../../core/http/errors.js';
@@ -16,8 +16,11 @@ import { audit } from '../audit/audit.service.js';
 import { ResellerApplication, ApplicationStatus } from './resellerApplication.model.js';
 import { grantInitialServices } from '../catalog/entitlement.service.js';
 import { ensureBillingAccount } from '../billing/billingAccount.service.js';
-import { disconnectSessionSockets } from '../../socket/index.js';
+import { disconnectSessionSockets, disconnectUserSockets } from '../../socket/index.js';
+import { getDefaultReseller, homeTenantCode } from '../tenancy/tenancy.service.js';
+import { isValidResellerCode } from '../tenancy/tenancy.constants.js';
 import type { z } from 'zod';
+import { refreshMemberSearchKeys } from '../chat/services/conversationParticipants.service.js';
 import type {
   createUserSchema, listUsersQuerySchema, updateUserSchema, updateMeSchema,
   changeRoleSchema, resellerApplicationSchema, decideApplicationSchema,
@@ -70,6 +73,7 @@ const revokeAllSessions = async (userId: mongoose.Types.ObjectId) => {
   const sessions = await Session.find({ userId, isValid: true }).select('_id');
   await Session.updateMany({ userId, isValid: true }, { $set: { isValid: false }, $unset: { refreshToken: 1 } });
   for (const s of sessions) disconnectSessionSockets(String(s._id));
+  disconnectUserSockets(String(userId));
 };
 
 // ─── Self-service ───────────────────────────────────────────────────────────
@@ -78,7 +82,12 @@ export const getMe = async (userId: string) => {
   const user = await User.findById(userId).select(SAFE_FIELDS);
   if (!user) throw Errors.notFound('User');
   const parent = user.parentId ? await User.findById(user.parentId).select('name brandName') : null;
-  return { ...toAccountDto(user), provider: parent ? { id: String(parent._id), name: parent.brandName || parent.name } : null };
+  // homePortal: the reseller portal (/<code>/...) this account uses.
+  return {
+    ...toAccountDto(user),
+    provider: parent ? { id: String(parent._id), name: parent.brandName || parent.name } : null,
+    homePortal: await homeTenantCode(user),
+  };
 };
 
 export const updateMe = async (ctx: Ctx, userId: string, input: z.infer<typeof updateMeSchema>) => {
@@ -89,7 +98,9 @@ export const updateMe = async (ctx: Ctx, userId: string, input: z.infer<typeof u
   }
   Object.assign(user, definedOnly(input));
   await user.save();
-  await audit(ctx, { action: 'account.update_self', targetType: 'user', targetId: userId, changes: input });
+  // Keep chat member search in sync with the display name (best-effort).
+  if (input.name !== undefined) void refreshMemberSearchKeys(userId, { name: user.name, username: user.username });
+    await audit(ctx, { action: 'account.update_self', targetType: 'user', targetId: userId, changes: input });
   return toAccountDto(user);
 };
 
@@ -145,25 +156,36 @@ export const getUser = async (actor: Actor, id: string) => {
 };
 
 /**
- * Create an account under a reseller.
- *  - Resellers always create inside their own subtree (parent = themselves).
- *  - Staff may pick any reseller as parent, or null (platform-direct).
- *  - Creating a sub-reseller needs `resellers.create_sub`.
+ * Create an account. The tree is two levels: platform → resellers → users.
+ *  - Resellers create users only, always under themselves.
+ *  - Staff create resellers (always directly under the platform) and users
+ *    (under a chosen reseller, or the default reseller).
  */
 export const createUser = async (ctx: Ctx, actor: Actor, input: z.infer<typeof createUserSchema>) => {
   if (!hasPermission(actor, Permission.USERS_CREATE)) throw Errors.forbidden();
-  if (input.role === UserRole.RESELLER && !hasPermission(actor, Permission.RESELLERS_CREATE_SUB) && !hasPermission(actor, Permission.RESELLERS_PROMOTE)) {
-    throw Errors.forbidden('You are not allowed to create resellers');
+  const creatingReseller = input.role === UserRole.RESELLER;
+  if (creatingReseller && (actor.role === UserRole.RESELLER || !hasPermission(actor, Permission.RESELLERS_PROMOTE))) {
+    throw Errors.forbidden('Only the platform can create resellers');
   }
 
   let parent: mongoose.HydratedDocument<IUser> | null = null;
   if (actor.role === UserRole.RESELLER) {
     parent = await User.findById(actor._id);
+  } else if (creatingReseller) {
+    parent = await getDefaultReseller();
   } else if (input.parentId) {
     parent = await User.findById(input.parentId);
     if (!parent || (parent.role !== UserRole.RESELLER && parent.role !== UserRole.SUPER_ADMIN)) {
       throw Errors.badRequest('Parent must be a reseller');
     }
+  } else {
+    parent = await getDefaultReseller(); // users without a chosen reseller join the default one
+  }
+  let resellerCode: string | undefined;
+  if (creatingReseller) {
+    resellerCode = input.username.replace(/_/g, '-').toLowerCase();
+    if (!isValidResellerCode(resellerCode)) throw Errors.badRequest(`"${resellerCode}" can't be used as a portal code; choose another username`);
+    if (await User.exists({ resellerCode })) throw Errors.conflict(`Portal code "${resellerCode}" is already taken`);
   }
   if (parent && parent.status !== UserStatus.ACTIVE) throw Errors.badRequest('Parent reseller is not active');
 
@@ -180,6 +202,7 @@ export const createUser = async (ctx: Ctx, actor: Actor, input: z.infer<typeof c
     status: UserStatus.ACTIVE,
     parentId: parent?._id ?? null,
     ancestors: parent ? [...(parent.ancestors ?? []), parent._id] : [],
+    ...(resellerCode ? { resellerCode } : {}),
     authProvider: AuthProvider.LOCAL,
   });
 
@@ -246,7 +269,18 @@ export const changeRole = async (ctx: Ctx, actor: Actor, id: string, input: z.in
   const from = target.role;
   target.role = input.role;
   if (input.role === UserRole.RESELLER) {
-    target.resellerCode = input.resellerCode ?? target.resellerCode ?? `${target.username}`.replace(/_/g, '-');
+    // The code is the reseller's portal URL (/<code>/...): URL-safe, unique,
+    // and never an app route name.
+    const code = (input.resellerCode ?? target.resellerCode ?? target.username.replace(/_/g, '-')).toLowerCase();
+    if (!isValidResellerCode(code)) throw Errors.badRequest(`"${code}" can't be used as a portal code; choose another`);
+    if (await User.exists({ resellerCode: code, _id: { $ne: target._id } })) throw Errors.conflict(`Portal code "${code}" is already taken`);
+    target.resellerCode = code;
+    // Two-level tree: resellers always sit directly under the platform.
+    const root = await getDefaultReseller();
+    if (root) {
+      target.parentId = root._id;
+      target.ancestors = [root._id];
+    }
   }
   if (input.role === UserRole.ADMIN) {
     // Staff are platform-level accounts, outside any reseller tree.

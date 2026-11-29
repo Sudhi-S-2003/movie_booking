@@ -34,6 +34,8 @@ export function useTheatreDetails(
   });
 
   const movieGroupedShowtimes = showtimesRes?.showtimes.reduce((acc: any, st: any) => {
+    // Skip showtimes whose movie/screen weren't populated (deleted records).
+    if (!st?.movieId?._id || !st?.screenId?._id) return acc;
     const movieId = st.movieId._id;
     const screenId = st.screenId._id;
 

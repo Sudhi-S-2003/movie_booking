@@ -9,6 +9,11 @@ export const pageQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   serviceKey: z.string().max(60).optional(),
+  /** Usage filters (ignored by endpoints that don't list usage). */
+  channel: z.enum(['app', 'guest', 'api', 'bot']).optional(),
+  status: z.enum(['settled', 'unbilled', 'invoiced']).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
 });
 
 export const transferSchema = z.object({ toUserId: objectId, amount, note: z.string().trim().max(200).default('') });
@@ -62,3 +67,19 @@ export const updateServiceSchema = z
 export const toggleServiceSchema = z.object({ enabled: z.boolean() });
 export const serviceConfigSchema = z.object({ config: z.record(z.string(), z.unknown()) });
 export const assignServiceSchema = z.object({ allowed: z.boolean() });
+
+/**
+ * Account owner's own billing settings (send only the fields to change).
+ *   guestDailyCap    micros per IST day, null = no cap
+ *   billingName / gstin / billingAddress   printed on invoices; null clears
+ */
+const optionalText = (max: number) => z.string().trim().max(max).transform((v) => v || null).nullable().optional();
+export const mySettingsSchema = z.object({
+  guestDailyCap: z.number().int().min(0).max(10_000_000 * MICROS_PER_UNIT).nullable().optional(),
+  billingName: optionalText(120),
+  billingAddress: optionalText(300),
+  gstin: z.string().trim().toUpperCase()
+    .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'Enter a valid 15-character GSTIN')
+    .nullable().optional()
+    .or(z.literal('').transform(() => null)),
+}).strict();

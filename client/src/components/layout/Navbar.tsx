@@ -1,16 +1,21 @@
-import { useState, useRef, memo } from 'react';
-import { SITE_CONFIG } from '../../config/site.config.js';
-import { dashboardPrefix } from '../../features/platform/useAccount.js';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, ChevronDown, Menu, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useState, memo } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { ChevronDown, LayoutDashboard, LogOut, MapPin, Menu as MenuIcon } from 'lucide-react';
+import { BrandMark } from '../sidebar/BrandMark.js';
+import { dashboardPrefix, ROLE_LABELS } from '../../features/platform/useAccount.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useLogout } from '../../hooks/useLogout.js';
 import { useBookingStore } from '../../store/bookingStore.js';
-import { useNavigate } from 'react-router-dom';
-import { CitySelector } from './CitySelector.js';
 import { safeSession } from '../../utils/storage.js';
+import { cn } from '../../utils/cn.js';
+import { CitySelector } from './CitySelector.js';
+import { Avatar, Button, buttonClass, Drawer, IconButton, Menu, SearchInput } from '../ui/index.js';
 
+const NAV_LINKS = [
+  { name: 'Movies', to: '/movies' },
+  { name: 'Cinemas', to: '/cinemas' },
+  { name: 'Pricing', to: '/pricing' },
+];
 
 export const Navbar = memo(() => {
   const { user, isAuthenticated } = useAuthStore();
@@ -18,24 +23,13 @@ export const Navbar = memo(() => {
   const { selectedCity, searchQuery, setSearchQuery } = useBookingStore();
   const [isCityModalOpen, setIsCityModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
   const handleSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
       navigate(`/search?q=${encodeURIComponent(searchQuery)}`);
-      setIsSearchOpen(false);
+      setIsMenuOpen(false);
     }
-    if (e.key === 'Escape') {
-      setIsSearchOpen(false);
-    }
-  };
-
-  const openSearch = () => {
-    setIsSearchOpen(true);
-    // focus after animation starts
-    setTimeout(() => inputRef.current?.focus(), 50);
   };
 
   const handleAccessAccount = () => {
@@ -47,234 +41,155 @@ export const Navbar = memo(() => {
     }
   };
 
+  const roleLabel = user?.role ? (ROLE_LABELS as Record<string, string>)[user.role] ?? user.role : '';
+  const linkClass = ({ isActive }: { isActive: boolean }) =>
+    cn('rounded-ui px-3 py-2 text-sm font-medium transition-colors', isActive ? 'text-ink' : 'text-muted hover:text-ink');
+
   return (
     <>
-      <nav className="fixed top-0 left-0 w-full z-50 bg-black/40 backdrop-blur-2xl border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-20">
-            <div className="flex items-center gap-4 sm:gap-10">
-              <Link to="/" className="text-xl sm:text-2xl font-bold tracking-tighter text-white hover:opacity-80 transition-opacity whitespace-nowrap group">
-                {SITE_CONFIG.firstName}<span className="text-accent-pink group-hover:text-accent-pink/80 transition-colors">{SITE_CONFIG.lastName}</span>
-              </Link>
+      <nav className="fixed left-0 top-0 z-50 w-full border-b border-line bg-header/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
+            <BrandMark />
 
-              {/* Desktop City Trigger */}
-              <button
-                onClick={() => setIsCityModalOpen(true)}
-                className="hidden md:flex items-center gap-3 bg-white/5 border border-white/10 rounded-2xl px-5 py-2.5 text-gray-300 hover:text-white hover:bg-white/10 transition-all group shadow-inner"
-              >
-                <div className="p-1 bg-accent-blue/20 rounded-lg group-hover:bg-accent-blue/30 transition-colors">
-                  <MapPin size={16} className="text-accent-blue" />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs font-bold uppercase tracking-wide text-gray-500 leading-none mb-1">Location Hub</p>
-                  <p className="text-sm font-bold leading-none">{selectedCity || 'Anywhere'}</p>
-                </div>
-                <ChevronDown size={14} className="ml-2 group-hover:translate-y-0.5 transition-transform text-gray-500" />
-              </button>
+            <button
+              type="button"
+              onClick={() => setIsCityModalOpen(true)}
+              className="hidden items-center gap-2 rounded-ui border border-line bg-surface-2/60 px-3 py-2 text-sm text-ink transition-colors hover:bg-ink/10 md:flex"
+              aria-label={`Change city, currently ${selectedCity || 'all cities'}`}
+            >
+              <MapPin className="h-4 w-4 text-primary" aria-hidden />
+              <span className="max-w-[10rem] truncate font-medium capitalize">{selectedCity || 'All cities'}</span>
+              <ChevronDown className="h-4 w-4 text-muted" aria-hidden />
+            </button>
 
-              <AnimatePresence>
-                {!isSearchOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -8 }}
-                    transition={{ duration: 0.2 }}
-                    className="hidden lg:flex items-center gap-8 border-l border-white/10 pl-10"
-                  >
-                    <Link to="/movies" className="text-xs font-bold uppercase tracking-wide text-gray-400 hover:text-accent-pink transition-colors">Movies</Link>
-                    <Link to="/cinemas" className="text-xs font-bold uppercase tracking-wide text-gray-400 hover:text-accent-blue transition-colors">Cinemas</Link>
-                    <Link to="/pricing" className="text-xs font-bold uppercase tracking-wide text-gray-400 hover:text-accent-pink transition-colors">Pricing</Link>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            {/* Desktop Auth/Search */}
-            <div className="hidden md:flex items-center gap-3">
-              {/* Collapsible search */}
-              <div className="relative flex items-center">
-                <AnimatePresence>
-                  {isSearchOpen && (
-                    <motion.div
-                      initial={{ width: 0, opacity: 0 }}
-                      animate={{ width: 240, opacity: 1 }}
-                      exit={{ width: 0, opacity: 0 }}
-                      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                      className="overflow-hidden"
-                    >
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        placeholder="Search movies..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={handleSearch}
-                        onBlur={() => { if (!searchQuery) setIsSearchOpen(false); }}
-                        className="bg-white/5 border border-white/10 rounded-2xl py-2.5 pl-4 pr-4 text-sm text-white focus:outline-none focus:ring-2 focus:ring-accent-blue/50 w-full shadow-inner placeholder:text-gray-600"
-                      />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                <button
-                  onClick={isSearchOpen ? () => { setSearchQuery(''); setIsSearchOpen(false); } : openSearch}
-                  className="ml-1 w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:bg-white/10 transition-all active:scale-90"
-                >
-                  {isSearchOpen && searchQuery ? <X size={18} /> : <Search size={18} />}
-                </button>
-              </div>
-
-              {isAuthenticated ? (
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-3 bg-white/5 pr-3 rounded-2xl border border-white/5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-accent-pink to-accent-purple flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-accent-pink/20">
-                      {user?.name[0]}
-                    </div>
-                    <div className="hidden xl:block">
-                      <p className="text-xs font-bold text-white leading-none mb-0.5">{user?.name}</p>
-                      <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">{user?.role}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <Link
-                      to={dashboardPrefix(user?.role)}
-                      className="text-xs font-bold uppercase tracking-wide text-accent-blue hover:text-white transition-colors whitespace-nowrap"
-                    >
-                      Dashboard
-                    </Link>
-                    <button
-                      onClick={logout}
-                      disabled={isLoading}
-                      className={`text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap ${isLoading ? 'text-gray-700 cursor-not-allowed' : 'text-gray-500 hover:text-red-400'
-                        }`}
-                    >
-                      {isLoading ? 'Wait...' : 'Logout'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <Link
-                  to="/login"
-                  onClick={handleAccessAccount}
-                  className="bg-accent-pink hover:bg-accent-pink/80 text-white text-xs font-bold uppercase tracking-wide px-8 py-3.5 rounded-2xl transition-all active:scale-95 shadow-xl shadow-accent-pink/20 whitespace-nowrap"
-                >
-                  Sign In
-                </Link>
-              )}
-            </div>
-
-            {/* Mobile Right Icons */}
-            <div className="md:hidden flex items-center gap-4">
-              <button
-                onClick={() => setIsCityModalOpen(true)}
-                className="w-10 h-10 flex items-center justify-center bg-white/5 rounded-xl text-accent-blue border border-white/10 active:scale-90 transition-transform"
-              >
-                <MapPin size={20} />
-              </button>
-              <button
-                onClick={() => setIsMenuOpen(!isMenuOpen)}
-                className="w-10 h-10 flex items-center justify-center text-white bg-white/5 rounded-xl border border-white/10 active:scale-90 transition-transform"
-              >
-                {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
-              </button>
+            <div className="hidden items-center gap-1 lg:flex">
+              {NAV_LINKS.map((l) => <NavLink key={l.to} to={l.to} className={linkClass}>{l.name}</NavLink>)}
             </div>
           </div>
+
+          <div className="hidden items-center gap-3 md:flex">
+            <SearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              onKeyDown={handleSearch}
+              placeholder="Search movies…"
+              className="w-56 lg:w-64"
+            />
+
+            {isAuthenticated ? (
+              <Menu
+                label="Account menu"
+                trigger={(props) => (
+                  <button type="button" {...props} className="flex items-center gap-2 rounded-ui py-1 pl-1 pr-2 transition-colors hover:bg-ink/10">
+                    <Avatar name={user?.name ?? '?'} size="sm" />
+                    <span className="hidden text-left xl:block">
+                      <span className="block text-sm font-medium leading-tight text-ink">{user?.name}</span>
+                      <span className="block text-xs leading-tight text-muted">{roleLabel}</span>
+                    </span>
+                    <ChevronDown className="h-4 w-4 text-muted" aria-hidden />
+                  </button>
+                )}
+                items={[
+                  { label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" aria-hidden />, onSelect: () => navigate(dashboardPrefix(user?.role)) },
+                  { label: isLoading ? 'Signing out…' : 'Sign out', icon: <LogOut className="h-4 w-4" aria-hidden />, danger: true, disabled: isLoading, onSelect: () => void logout() },
+                ]}
+              />
+            ) : (
+              <Link to="/login" onClick={handleAccessAccount} className={buttonClass('primary')}>
+                Sign in
+              </Link>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 md:hidden">
+            <IconButton variant="secondary" label="Choose city" onClick={() => setIsCityModalOpen(true)}>
+              <MapPin className="h-5 w-5" aria-hidden />
+            </IconButton>
+            <IconButton variant="secondary" label="Open menu" aria-expanded={isMenuOpen} onClick={() => setIsMenuOpen(true)}>
+              <MenuIcon className="h-5 w-5" aria-hidden />
+            </IconButton>
+          </div>
         </div>
-
-        <AnimatePresence>
-          {isMenuOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="md:hidden bg-black/95 backdrop-blur-2xl border-t border-white/10 overflow-hidden"
-            >
-              <div className="px-4 py-8 space-y-8">
-                <div className="relative group">
-                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                  <input
-                    type="text"
-                    placeholder="Search movies..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      handleSearch(e);
-                      if (e.key === 'Enter') setIsMenuOpen(false);
-                    }}
-                    className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 pl-12 pr-4 text-white focus:ring-2 focus:ring-accent-blue/50 outline-none"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  {[
-                    { name: 'Movies', to: '/movies', color: 'bg-accent-pink' },
-                    { name: 'Cinemas', to: '/cinemas', color: 'bg-accent-blue' },
-                    { name: 'Pricing', to: '/pricing', color: 'bg-accent-pink' }
-                  ].map((item) => (
-                    <Link
-                      key={item.name}
-                      to={item.to}
-                      onClick={() => setIsMenuOpen(false)}
-                      className="text-lg font-bold text-gray-300 hover:text-white transition-all flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5 active:scale-95"
-                    >
-                      {item.name}
-                      <div className={`w-1.5 h-1.5 rounded-full ${item.color}`} />
-                    </Link>
-                  ))}
-                </div>
-
-                <div className="pt-8 border-t border-white/5">
-                  {isAuthenticated ? (
-                    <div className="space-y-6">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-accent-pink to-accent-purple flex items-center justify-center text-lg font-bold text-white">
-                          {user?.name[0]}
-                        </div>
-                        <div>
-                          <p className="text-white font-bold">{user?.name}</p>
-                          <p className="text-xs text-gray-500 uppercase tracking-wide">{user?.role}</p>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-4">
-                        <Link
-                          to={dashboardPrefix(user?.role)}
-                          onClick={() => setIsMenuOpen(false)}
-                          className="flex items-center justify-center h-12 bg-white/5 hover:bg-white/10 rounded-xl text-sm font-bold text-accent-blue transition-all"
-                        >
-                          Dashboard
-                        </Link>
-                        <button
-                          onClick={async () => {
-                            await logout();
-                            setIsMenuOpen(false);
-                          }}
-                          disabled={isLoading}
-                          className={`flex items-center justify-center h-12 rounded-xl text-sm font-bold transition-all ${isLoading
-                              ? 'bg-gray-500/10 text-gray-600 cursor-not-allowed'
-                              : 'bg-red-500/10 hover:bg-red-500/20 text-red-400'
-                            }`}
-                        >
-                          {isLoading ? 'Processing...' : 'Logout'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <Link
-                      to="/login"
-                      onClick={() => {
-                        handleAccessAccount();
-                        setIsMenuOpen(false);
-                      }}
-                      className="flex items-center justify-center h-14 bg-accent-pink hover:bg-accent-pink/90 text-white font-bold rounded-2xl shadow-lg shadow-accent-pink/20 transition-all"
-                    >
-                      Sign In
-                    </Link>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </nav>
+
+      <Drawer
+        open={isMenuOpen}
+        onClose={() => setIsMenuOpen(false)}
+        title="Menu"
+        width="sm"
+        footer={
+          isAuthenticated ? (
+            <div className="grid w-full grid-cols-2 gap-2">
+              <Link to={dashboardPrefix(user?.role)} onClick={() => setIsMenuOpen(false)} className={buttonClass('secondary')}>
+                Dashboard
+              </Link>
+              <Button
+                variant="danger"
+                loading={isLoading}
+                onClick={async () => {
+                  await logout();
+                  setIsMenuOpen(false);
+                }}
+              >
+                Sign out
+              </Button>
+            </div>
+          ) : (
+            <Link
+              to="/login"
+              onClick={() => {
+                handleAccessAccount();
+                setIsMenuOpen(false);
+              }}
+              className={cn(buttonClass('primary'), 'w-full')}
+            >
+              Sign in
+            </Link>
+          )
+        }
+      >
+        <div className="space-y-6">
+          <SearchInput value={searchQuery} onChange={setSearchQuery} onKeyDown={handleSearch} placeholder="Search movies…" />
+
+          <button
+            type="button"
+            onClick={() => { setIsMenuOpen(false); setIsCityModalOpen(true); }}
+            className="flex w-full items-center gap-3 rounded-ui border border-line bg-surface-2/60 px-3 py-2.5 text-left text-sm transition-colors hover:bg-ink/10"
+          >
+            <MapPin className="h-4 w-4 text-primary" aria-hidden />
+            <span className="flex-1">
+              <span className="block text-xs text-muted">Your city</span>
+              <span className="block font-medium text-ink">{selectedCity || 'All cities'}</span>
+            </span>
+            <ChevronDown className="h-4 w-4 text-muted" aria-hidden />
+          </button>
+
+          <div className="flex flex-col gap-1">
+            {NAV_LINKS.map((l) => (
+              <NavLink
+                key={l.to}
+                to={l.to}
+                onClick={() => setIsMenuOpen(false)}
+                className={({ isActive }) => cn('rounded-ui px-3 py-2.5 text-base font-medium transition-colors hover:bg-ink/10', isActive ? 'bg-ink/5 text-ink' : 'text-muted hover:text-ink')}
+              >
+                {l.name}
+              </NavLink>
+            ))}
+          </div>
+
+          {isAuthenticated && (
+            <div className="flex items-center gap-3 border-t border-line pt-4">
+              <Avatar name={user?.name ?? '?'} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink">{user?.name}</p>
+                <p className="text-xs text-muted">{roleLabel}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </Drawer>
+
       <CitySelector isOpen={isCityModalOpen} onClose={() => setIsCityModalOpen(false)} />
     </>
   );

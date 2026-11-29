@@ -1,159 +1,81 @@
-import React, { useState } from 'react';
-import { Bell, Volume2, VolumeX, ShieldCheck, AlertCircle, Play } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, BellRing, BellOff } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useNotificationStore } from '../../store/notificationStore.js';
 import { useBrowserNotification } from '../../hooks/useBrowserNotification.js';
-import { useNotificationAudio } from '../../hooks/useNotificationAudio.js';
 import { NotificationType } from '../../constants/enums.js';
-import { motion, AnimatePresence } from 'framer-motion';
+import { playSound } from '../../utils/sound.js';
+import { Button, IconButton, Notice, Switch } from '../ui/index.js';
 
+/** Header bell: notification permission, sound on/off and a test button. */
 export const NotificationSetup = React.memo(() => {
-  const isSoundEnabled = useNotificationStore(state => state.isSoundEnabled);
-  const setSoundEnabled = useNotificationStore(state => state.setSoundEnabled);
-  const showToast = useNotificationStore(state => state.showToast);
+  const isSoundEnabled = useNotificationStore((s) => s.isSoundEnabled);
+  const setSoundEnabled = useNotificationStore((s) => s.setSoundEnabled);
+  const showToast = useNotificationStore((s) => s.showToast);
   const { requestPermission, permissionStatus, showBrowserNotification } = useBrowserNotification();
-  const { playNotificationSound } = useNotificationAudio();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
 
-  const [isOpen, setIsOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [open]);
 
-  const testNotification = () => {
-    playNotificationSound();
-    
-    const payload = {
-      id: crypto.randomUUID(),
-      title: 'Reliability Test',
-      message: 'If you see this, the production notification system is healthy.',
-      type: NotificationType.SYSTEM,
-      url: '/'
-    };
-
+  const sendTest = () => {
+    playSound('notification', { force: true });
+    const payload = { id: crypto.randomUUID(), title: 'Notifications are working', message: "You'll see alerts like this for new messages and updates.", type: NotificationType.SYSTEM, url: '/' };
     showToast(payload);
-    
-    // Explicitly test the browser notification even if the tab is focused
-    if (permissionStatus === 'granted') {
-      showBrowserNotification(payload, payload.title, payload.message);
-    }
+    if (permissionStatus === 'granted') showBrowserNotification(payload, payload.title, payload.message);
   };
 
-  const handleEnableAll = async () => {
-    // 1. Request Permission
-    const granted = await requestPermission();
-    
-    // 2. Sound is enabled by default in provider, but this click unlocks the audio context
-    // 3. Test it
-    if (granted) {
-      testNotification();
-    }
-  };
+  const enable = async () => { if (await requestPermission()) sendTest(); };
+
+  const granted = permissionStatus === 'granted';
+  const blocked = permissionStatus === 'denied';
 
   return (
-    <div className="relative">
-      {/* Main Setup Button */}
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label={permissionStatus === "granted" ? "Notification settings" : "Set up notifications"}
-        aria-expanded={isOpen}
-        title={permissionStatus === "granted" ? "Notification settings" : "Set up notifications"}
-        className="relative flex w-9 h-9 items-center justify-center rounded-lg bg-white/5 border border-white/10 text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
-      >
-        <Bell size={16} aria-hidden />
-        {permissionStatus !== "granted" && (
-          <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-sky-400" aria-hidden />
-        )}
-      </button>
+    <div ref={box} className="relative">
+      <IconButton label={granted ? 'Notification settings' : 'Turn on notifications'} onClick={() => setOpen((o) => !o)} aria-expanded={open} className="relative">
+        {granted ? <Bell size={18} /> : blocked ? <BellOff size={18} /> : <BellRing size={18} />}
+        {!granted && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-header" aria-hidden />}
+      </IconButton>
 
-      {/* Settings Dropdown/Panel */}
       <AnimatePresence>
-        {isOpen && (
-          <>
-            <div 
-              className="fixed inset-0 z-[100]" 
-              onClick={() => setIsOpen(false)} 
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.95 }}
-              className="absolute right-0 sm:right-0 mt-3 w-[calc(100vw-2.5rem)] sm:w-80 z-[101] bg-slate-900/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-5 shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden"
-            >
-              {/* Background Accent */}
-              <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.14 }}
+            role="dialog"
+            aria-label="Notification settings"
+            className="absolute right-0 z-[110] mt-2 w-[min(20rem,calc(100vw-2rem))] space-y-4 rounded-card border border-line bg-surface p-4 shadow-2xl"
+          >
+            <div>
+              <p className="text-sm font-semibold text-ink">Notifications</p>
+              <p className="mt-0.5 text-xs text-muted">Get alerts for new messages, tickets and bookings.</p>
+            </div>
 
-              <h3 className="text-sm font-bold text-white mb-4 flex items-center gap-2">
-                <Bell size={16} className="text-indigo-400" />
-                Notification Center
-              </h3>
+            {granted ? (
+              <Notice tone="success">Desktop alerts are on.</Notice>
+            ) : blocked ? (
+              <Notice tone="warning" title="Blocked by your browser">
+                Allow notifications for this site in your browser's site settings, then reload.
+              </Notice>
+            ) : (
+              <Button block onClick={() => void enable()}>
+                <BellRing className="h-4 w-4" aria-hidden /> Turn on desktop alerts
+              </Button>
+            )}
 
-              <div className="space-y-4">
-                {/* Permission Status */}
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5">
-                  <div className="flex flex-col">
-                    <span className="text-xs text-slate-400 uppercase font-bold tracking-tight">Status</span>
-                    <span className={`text-xs font-bold ${permissionStatus === 'granted' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                      {permissionStatus === 'granted' ? 'Active & Ready' : 'Permissions Needed'}
-                    </span>
-                  </div>
-                  {permissionStatus === 'granted' ? (
-                    <ShieldCheck className="text-emerald-500" size={20} />
-                  ) : (
-                    <button
-                      onClick={handleEnableAll}
-                      className="px-3 py-1 bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold rounded-lg transition-colors"
-                    >
-                      Enable
-                    </button>
-                  )}
-                </div>
+            <Switch checked={isSoundEnabled} onChange={setSoundEnabled} label="Play sounds" description="A soft chime for alerts and new messages." />
 
-                {/* Sound Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5">
-                  <div className="flex flex-col">
-                    <span className="text-xs text-slate-400 uppercase font-bold tracking-tight">Sound Effects</span>
-                    <span className="text-xs font-bold text-white">
-                      {isSoundEnabled ? 'Crystal Clear' : 'Silent Mode'}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setSoundEnabled(!isSoundEnabled)}
-                    className={`p-2 rounded-xl transition-all ${
-                      isSoundEnabled ? 'bg-indigo-500/20 text-indigo-400' : 'bg-slate-700/50 text-slate-500'
-                    }`}
-                  >
-                    {isSoundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-                  </button>
-                </div>
-
-                {/* Browser Popups Note */}
-                <div className="p-3 rounded-2xl bg-amber-500/5 border border-amber-500/10">
-                  <div className="flex gap-2">
-                    <AlertCircle className="text-amber-500 shrink-0" size={16} />
-                    <div className="flex flex-col">
-                      <span className="text-xs text-amber-500/80 uppercase font-bold tracking-tight italic">Pro Tip</span>
-                      <p className="text-xs text-slate-400 leading-tight mt-1">
-                        Ensure "Pop-ups and redirects" are allowed in your browser settings for a seamless experience.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Test Action */}
-                <button
-                  onClick={testNotification}
-                  disabled={permissionStatus !== 'granted'}
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-white/5 border border-white/10 text-white text-[11px] font-bold uppercase tracking-wide hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                >
-                  <Play size={14} className="fill-current" />
-                  Run Diagnostic Test
-                </button>
-              </div>
-
-              {/* Bottom Decoration */}
-              <div className="mt-4 pt-4 border-t border-white/5 flex justify-center">
-                <span className="text-[11px] text-slate-600 uppercase font-bold tracking-wide">
-                  Production Grade Secure
-                </span>
-              </div>
-            </motion.div>
-          </>
+            <Button variant="secondary" size="sm" block onClick={sendTest}>Send a test notification</Button>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -161,4 +83,3 @@ export const NotificationSetup = React.memo(() => {
 });
 
 NotificationSetup.displayName = 'NotificationSetup';
-

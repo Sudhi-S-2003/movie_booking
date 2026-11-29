@@ -1,5 +1,5 @@
 import React from 'react';
-import { useDocumentHeader } from '../../hooks/useDocumentHeader';
+import { useDocumentHeader } from '../../hooks/useDocumentHeader.js';
 
 interface SEOProps {
   title?: string;

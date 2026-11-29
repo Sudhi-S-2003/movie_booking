@@ -18,6 +18,35 @@ export type EditorRow =
 
 export type SaveStatus = 'idle' | 'saving' | 'success' | 'error';
 
+/** What a click/drag on a cell does in the editor. */
+export type Brush = PriceGroup | 'AISLE' | 'ERASE';
+
+export interface GenerateConfig {
+  rows: number;
+  seatsPerRow: number;
+  /** Aisle after these seat numbers, e.g. [4, 16]. */
+  aisleAfter: number[];
+  /** Walkway before these row indexes (0-based). */
+  walkwayAfter: number[];
+  /** Tier by row index range (inclusive, 0-based). */
+  tiers: { fromRow: number; toRow: number; tier: PriceGroup }[];
+}
+
+/** A, B, … Z, AA, AB … */
+export const rowLetter = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : rowLetter(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
+
+/** Seat numbers 1..n left to right, skipping aisles. */
+const renumber = (cols: SeatColumn[]): SeatColumn[] => {
+  let n = 1;
+  return cols.map((c) => (c.type === 'seat' ? { ...c, name: String(n++) } : c));
+};
+
+/** Row letters in display order. */
+const reletter = (rows: EditorRow[]): EditorRow[] => {
+  let i = 0;
+  return rows.map((r) => (r.type === 'row' ? { ...r, name: rowLetter(i++) } : r));
+};
+
 const getNextRowName = (currentRowNames: string[]): string => {
   const last = currentRowNames[currentRowNames.length - 1];
   if (!last) return 'A';
@@ -47,6 +76,9 @@ export interface UseLayoutEditor {
   applyCategoryToRow: (rowIndex: number, category: PriceGroup) => void;
   removeColumn: (rowIndex: number, colIndex: number) => void;
   updatePriceGroup: (rowIndex: number, colIndex: number, priceGroup: PriceGroup) => void;
+  paintCell: (rowIndex: number, colIndex: number, brush: Brush) => void;
+  generate: (cfg: GenerateConfig) => void;
+  moveRow: (index: number, delta: -1 | 1) => void;
 
   totalSeats: number;
   seatBreakdown: Record<PriceGroup, number>;
@@ -70,7 +102,7 @@ export function useLayoutEditor(): UseLayoutEditor {
   }, []);
 
   const removeRow = useCallback((index: number) => {
-    setRows((prev) => prev.filter((_, i) => i !== index));
+    setRows((prev) => reletter(prev.filter((_, i) => i !== index)));
   }, []);
 
   const addColumn = useCallback(
@@ -159,6 +191,57 @@ export function useLayoutEditor(): UseLayoutEditor {
     [],
   );
 
+  /**
+   * Paint one cell with a brush: a price group turns it into a seat of that
+   * tier, AISLE turns it into a gap, ERASE removes it. Seat numbers in the row
+   * are renumbered left-to-right after every change.
+   */
+  const paintCell = useCallback((rowIndex: number, colIndex: number, brush: Brush) => {
+    setRows((prev) => prev.map((row, i) => {
+      if (i !== rowIndex || row.type !== 'row') return row;
+      const cell = row.columns[colIndex];
+      if (!cell) return row;
+      let cols: SeatColumn[];
+      if (brush === 'ERASE') cols = row.columns.filter((_, ci) => ci !== colIndex);
+      else if (brush === 'AISLE') {
+        if (cell.type === 'space') return row;
+        cols = row.columns.map((c, ci) => (ci === colIndex ? { type: 'space' } : c));
+      } else {
+        if (cell.type === 'seat' && cell.priceGroup === brush) return row;
+        cols = row.columns.map((c, ci) => (ci === colIndex ? { type: 'seat', name: '', priceGroup: brush } : c));
+      }
+      return { ...row, columns: renumber(cols) };
+    }));
+  }, []);
+
+  /** Replace the layout with a generated auditorium (rows × seats, aisles, tiers by row ranges). */
+  const generate = useCallback((cfg: GenerateConfig) => {
+    const next: EditorRow[] = [];
+    const aisles = new Set(cfg.aisleAfter.filter((n) => n > 0 && n < cfg.seatsPerRow));
+    for (let r = 0; r < cfg.rows; r++) {
+      if (cfg.walkwayAfter.includes(r) && r > 0) next.push({ type: 'space' });
+      const tier = cfg.tiers.find((t) => r >= t.fromRow && r <= t.toRow)?.tier ?? 'STANDARD';
+      const cols: SeatColumn[] = [];
+      for (let s = 1; s <= cfg.seatsPerRow; s++) {
+        cols.push({ type: 'seat', name: '', priceGroup: tier });
+        if (aisles.has(s)) cols.push({ type: 'space' });
+      }
+      next.push({ type: 'row', name: rowLetter(r), columns: renumber(cols) });
+    }
+    setRows(next);
+  }, []);
+
+  /** Move a row up (-1) or down (+1); row letters follow the new order. */
+  const moveRow = useCallback((index: number, delta: -1 | 1) => {
+    setRows((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      [copy[index], copy[target]] = [copy[target]!, copy[index]!];
+      return reletter(copy);
+    });
+  }, []);
+
   const totalSeats = useMemo(() => countSeats(rows), [rows]);
 
   const seatBreakdown = useMemo(() => {
@@ -209,6 +292,9 @@ export function useLayoutEditor(): UseLayoutEditor {
     applyCategoryToRow,
     removeColumn,
     updatePriceGroup,
+    paintCell,
+    generate,
+    moveRow,
     totalSeats,
     seatBreakdown,
     rowCount,

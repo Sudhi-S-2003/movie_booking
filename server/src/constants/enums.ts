@@ -119,6 +119,8 @@ export const ApiServiceCategory = {
   CHAT: 'chat',
   CODE_SHARE: 'code-share',
   CODE_SHARE_V2: 'code-share-v2',
+  /** Authentication service: captcha API and Sign-in (OAuth) apps. */
+  AUTH: 'auth',
 } as const;
 export type ApiServiceCategory = (typeof ApiServiceCategory)[keyof typeof ApiServiceCategory];
 

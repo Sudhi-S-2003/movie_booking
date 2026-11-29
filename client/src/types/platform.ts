@@ -82,6 +82,11 @@ export interface BillingAccountSummary {
   isUnlimited: boolean;
   cycleDay: number;
   cycleStart: string;
+  guestDailyCap?: number | null;
+  frozenReason?: 'manual' | 'overdue' | null;
+  billingName?: string | null;
+  gstin?: string | null;
+  billingAddress?: string | null;
 }
 
 export interface UsageByService { _id: string; units: number; total: number; count: number }
@@ -121,8 +126,29 @@ export interface UsageRecord {
   status: 'settled' | 'unbilled' | 'invoiced';
   unlimited: boolean;
   description: string;
+  /** Prepaid: wallet before / after (goes down). Postpaid: current bill before / after (goes up). null = unlimited. */
+  balanceBefore?: number | null;
+  balanceAfter?: number | null;
+  /** Price tier within the service that set the base price (e.g. chat 'guest', 'group-lt25'). */
+  priceTier?: string;
+  /** Where the charge came from. */
+  source?: { channel: UsageChannel; conversationId?: string; label?: string };
   createdAt: string;
 }
+
+export type UsageChannel = 'app' | 'guest' | 'api' | 'bot';
+
+/** Usage list filters (all optional; dates are ISO strings). */
+export interface UsageFilters {
+  serviceKey?: string;
+  channel?: UsageChannel;
+  status?: UsageRecord['status'];
+  from?: string;
+  to?: string;
+}
+
+/** Totals of the whole filtered usage set (not just the page). */
+export interface UsageSummary { amount: number; units: number; count: number }
 
 export interface Invoice {
   _id: string;
@@ -131,11 +157,27 @@ export interface Invoice {
   periodStart: string;
   periodEnd: string;
   lines: { serviceKey: string; units: number; amount: number; records: number }[];
+  /** Before tax. Older invoices may lack it (then subtotal = total). */
+  subtotal?: number;
+  tax?: { rate: number; kind: 'none' | 'intra' | 'inter'; cgst: number; sgst: number; igst: number; total: number; placeOfSupply: string | null };
+  seller?: InvoiceParty;
+  buyer?: InvoiceParty;
   total: number;
   status: 'issued' | 'paid' | 'void';
   dueAt: string;
   paidAt?: string;
   paymentMethod?: 'wallet' | 'provider' | 'offline';
+  createdAt?: string;
+}
+
+export interface InvoiceParty { name: string; gstin: string | null; address?: string | null }
+
+/** Body of PUT /billing/settings (send only what changes). */
+export interface BillingSettingsInput {
+  guestDailyCap?: number | null;
+  billingName?: string | null;
+  gstin?: string | null;
+  billingAddress?: string | null;
 }
 
 export type MarkupType = 'percent' | 'fixed';
@@ -182,4 +224,19 @@ export interface ResellerApplication {
   status: 'pending' | 'approved' | 'rejected';
   decisionNote?: string;
   createdAt: string;
+}
+
+/** GET /services/public: a service as priced for visitors of this portal (micros per unit). */
+export interface PublicCatalogService {
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  status: 'active' | 'beta' | 'disabled';
+  unitLabel: string;
+  unitPrice: number;
+  /** Services priced per tier (chat: 1:1, guest link, group sizes). */
+  tiers?: { key: string; label: string; unitPrice: number }[];
+  /** Cheapest tier price, for "from ₹x". */
+  fromPrice?: number;
 }

@@ -19,7 +19,24 @@ export interface ServiceDefinition {
   /** Platform-direct users can enable it themselves without an assignment. */
   selfServe: boolean;
   sortOrder: number;
+  /**
+   * Optional per-tier base prices within the service (e.g. chat priced by
+   * conversation kind). A charge names its tier; markups apply on top as usual.
+   * `defaultBasePrice` stays the fallback for charges without a tier.
+   */
+  defaultPriceTiers?: readonly { key: string; label: string; basePrice: number }[];
 }
+
+/** Chat price tiers, chosen per message from the conversation (see chatPriceTier). */
+export const CHAT_TIERS = {
+  DIRECT: 'direct',
+  GUEST: 'guest',
+  GROUP_LT5: 'group-lt5',
+  GROUP_LT25: 'group-lt25',
+  GROUP_LT100: 'group-lt100',
+  GROUP_LT500: 'group-lt500',
+  GROUP_500: 'group-500',
+} as const;
 
 export const SERVICE_KEYS = {
   AUTH: 'auth',
@@ -42,8 +59,18 @@ const MICROS = 1_000_000;
 export const SERVICE_REGISTRY: readonly ServiceDefinition[] = [
   { key: SERVICE_KEYS.AUTH, name: 'Authentication', category: 'security', unitLabel: 'verification', defaultBasePrice: 0.05 * MICROS, selfServe: true, sortOrder: 10,
     description: 'Captcha challenges, TOTP two-factor and passkey verification for your own apps through API keys.' },
-  { key: SERVICE_KEYS.CHAT, name: 'Chat', category: 'communication', unitLabel: 'token', defaultBasePrice: 0.0007 * MICROS, selfServe: true, sortOrder: 20,
-    description: 'Real-time conversations, groups, invites and embeddable guest chat via signed links.' },
+  { key: SERVICE_KEYS.CHAT, name: 'Chat', category: 'communication', unitLabel: 'unit', defaultBasePrice: Math.round(0.00756 * MICROS), selfServe: true, sortOrder: 20,
+    description: 'Real-time conversations, groups, invites and embeddable guest chat via signed links.',
+    // Bigger groups cost more per token: every message fans out to more members.
+    defaultPriceTiers: [
+      { key: CHAT_TIERS.DIRECT,      label: '1:1 chat',             basePrice: Math.round(0.00756 * MICROS) },
+      { key: CHAT_TIERS.GUEST,       label: 'Guest chat (link)',    basePrice: Math.round(0.00456 * MICROS) },
+      { key: CHAT_TIERS.GROUP_LT5,   label: 'Group, under 5',       basePrice: Math.round(0.01756 * MICROS) },
+      { key: CHAT_TIERS.GROUP_LT25,  label: 'Group, 5–24',          basePrice: Math.round(0.02756 * MICROS) },
+      { key: CHAT_TIERS.GROUP_LT100, label: 'Group, 25–99',         basePrice: Math.round(0.03756 * MICROS) },
+      { key: CHAT_TIERS.GROUP_LT500, label: 'Group, 100–499',       basePrice: Math.round(0.04756 * MICROS) },
+      { key: CHAT_TIERS.GROUP_500,   label: 'Group, 500 or more',   basePrice: Math.round(0.05757 * MICROS) },
+    ] },
   { key: SERVICE_KEYS.CHATBOT, name: 'Chatbot', category: 'communication', unitLabel: 'reply', defaultBasePrice: 0.01 * MICROS, selfServe: true, sortOrder: 30,
     description: 'Keyword, menu, form and flow driven chatbots attached to your conversations.' },
   { key: SERVICE_KEYS.CODE_SHARE, name: 'Code Share', category: 'developer', unitLabel: 'token', defaultBasePrice: 0.0005 * MICROS, selfServe: true, sortOrder: 40,

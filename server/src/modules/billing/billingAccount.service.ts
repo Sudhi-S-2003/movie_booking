@@ -110,4 +110,9 @@ export const toAccountSummary = (a: IBillingAccount) => ({
   isUnlimited: a.isUnlimited,
   cycleDay: a.cycleDay,
   cycleStart: a.cycleStart,
+  guestDailyCap: a.guestDailyCap ?? null,
+  frozenReason: a.frozenReason ?? null,
+  billingName: a.billingName ?? null,
+  gstin: a.gstin ?? null,
+  billingAddress: a.billingAddress ?? null,
 });

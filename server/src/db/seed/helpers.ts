@@ -19,3 +19,18 @@ export const toTag = (s: string) =>
   s.toLowerCase().replace(/\s+/g, '_').replace(/[^\w]/g, '');
 
 export const log = (icon: string, msg: string) => console.log(`${icon}  ${msg}`);
+
+/**
+ * How much demo data to create. `full` (local `npm run seed`): 7 days of shows,
+ * 60% of them partly booked. `compact` (staging reset default; small cloud CPUs):
+ * 3 days, 30% booked — about 60% fewer showtimes and ~80% fewer seat rows.
+ * Override with SEED_SIZE=full|compact.
+ */
+export type SeedSize = 'full' | 'compact';
+export const SEED_PROFILES: Record<SeedSize, { showtimeDays: number; bookedShowtimeRatio: number }> = {
+  full: { showtimeDays: 7, bookedShowtimeRatio: 0.6 },
+  compact: { showtimeDays: 3, bookedShowtimeRatio: 0.3 },
+};
+let currentSize: SeedSize = 'full';
+export const setSeedSize = (size: SeedSize) => { currentSize = size; };
+export const seedProfile = () => SEED_PROFILES[currentSize];

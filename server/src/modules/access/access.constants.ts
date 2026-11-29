@@ -81,6 +81,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly string[]> = {
  * escalate by granting them.
  */
 export const NON_GRANTABLE: ReadonlySet<string> = new Set([
+  // Two-level tree: only the platform creates or promotes resellers.
+  Permission.RESELLERS_CREATE_SUB,
+  Permission.RESELLERS_PROMOTE,
   Permission.WALLET_MINT,
   Permission.STAFF_MANAGE,
   Permission.PLATFORM_SETTINGS,

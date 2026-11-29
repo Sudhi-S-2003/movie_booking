@@ -1,27 +1,13 @@
-import { Link } from 'react-router-dom';
+import { BrandMark } from './BrandMark.js';
 
 interface SidebarBrandProps {
-  title: string;
-  accent: string;
-  accentColor?: string;
+  /** Console name shown under the brand, e.g. "Admin console". */
   subtitle?: string;
-  icon?: React.ReactNode;
 }
 
-export const SidebarBrand: React.FC<SidebarBrandProps> = ({
-  title,
-  accent,
-  accentColor = 'text-accent-blue',
-  subtitle,
-  icon,
-}) => (
-  <Link to="/" className="block mb-6 px-3 hover:opacity-80 transition-opacity group">
-    <h2 className="text-base font-bold tracking-tight flex items-center gap-2">
-      {icon}
-      {title} <span className={`${accentColor} font-bold`}>{accent}</span>
-    </h2>
-    {subtitle && (
-      <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
-    )}
-  </Link>
+/** Sidebar header: the portal's brand (from its theme) and the console name. */
+export const SidebarBrand: React.FC<SidebarBrandProps> = ({ subtitle }) => (
+  <div className="mb-6 px-2 pr-10 lg:pr-2">
+    <BrandMark {...(subtitle ? { subtitle } : {})} />
+  </div>
 );

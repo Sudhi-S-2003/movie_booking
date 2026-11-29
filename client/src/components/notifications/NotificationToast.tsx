@@ -1,119 +1,60 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { X, Bell, ShieldAlert, CheckCircle2, ArrowRight } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { X, Bell, ShieldAlert, CheckCircle2, ArrowRight, MessageCircle } from 'lucide-react';
 import { NotificationType } from '../../constants/enums.js';
+import { cn } from '../../utils/cn.js';
 
 interface NotificationToastProps {
-  toast: {
-    id: string;
-    title: string;
-    message?: string;
-    url?: string;
-    type?: NotificationType;
-  };
+  toast: { id: string; title: string; message?: string; url?: string; type?: NotificationType | string };
   onRemove: (id: string) => void;
 }
 
+const look = (type: string | undefined) => {
+  const t = String(type ?? '').toLowerCase();
+  if (t === NotificationType.SECURITY_ALERT) return { icon: ShieldAlert, cls: 'bg-rose-500/12 text-rose-400', action: 'Review' };
+  if (t === NotificationType.BOOKING_CONFIRMED) return { icon: CheckCircle2, cls: 'bg-emerald-500/12 text-emerald-400', action: 'View booking' };
+  if (t.includes('chat') || t.includes('message')) return { icon: MessageCircle, cls: 'bg-primary/12 text-primary', action: 'Open chat' };
+  return { icon: Bell, cls: 'bg-primary/12 text-primary', action: 'View' };
+};
+
+/** Rich in-app notification card (top-right), from realtime notifications. */
 export const NotificationToast = React.memo(({ toast, onRemove }: NotificationToastProps) => {
-  const handleAction = () => {
+  const navigate = useNavigate();
+  const { icon: Icon, cls, action } = look(toast.type);
+
+  const open = () => {
     if (!toast.url) return;
-
-    try {
-      const targetUrl = toast.url;
-      window.location.href = targetUrl;
-    } catch (err) {
-      console.error('❌ [NOTIFICATION] Action navigation failed:', err);
-    }
+    onRemove(toast.id);
+    if (/^https?:\/\//.test(toast.url)) window.location.assign(toast.url);
+    else navigate(toast.url);
   };
-
-  const getThemeColor = () => {
-    switch (toast.type) {
-      case NotificationType.SECURITY_ALERT: return 'red';
-      case NotificationType.BOOKING_CONFIRMED: return 'emerald';
-      default: return 'blue';
-    }
-  };
-
-  const theme = getThemeColor();
 
   return (
     <motion.div
       layout
-      initial={{ opacity: 0, x: 20, y: -20, scale: 0.9, filter: 'blur(10px)' }}
-      animate={{ opacity: 1, x: 0, y: 0, scale: 1, filter: 'blur(0px)' }}
-      exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.2 } }}
-      whileHover={{ scale: 1.01 }}
-      className="pointer-events-auto relative flex w-full flex-col overflow-hidden rounded-2xl md:rounded-3xl border border-white/10 bg-slate-900/80 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-2xl transition-all duration-300 hover:border-white/20"
+      initial={{ opacity: 0, x: 16 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 16, transition: { duration: 0.15 } }}
+      role="status"
+      className="pointer-events-auto flex w-full items-start gap-3 rounded-card border border-line bg-surface p-4 shadow-2xl"
     >
-      {/* Background Glow */}
-      <div className={`absolute -right-10 -top-10 h-32 w-32 rounded-full opacity-20 blur-3xl ${
-        theme === 'red' ? 'bg-rose-500' : theme === 'emerald' ? 'bg-emerald-500' : 'bg-accent-blue'
-      }`} />
-
-      <div className="relative flex items-start gap-4">
-        {/* Icon with Ring */}
-        <div className="relative flex-shrink-0 mt-0.5">
-          <div className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
-            theme === 'red' ? 'border-rose-500/30 bg-rose-500/10 text-rose-400' : 
-            theme === 'emerald' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' : 
-            'border-accent-blue/30 bg-accent-blue/10 text-accent-blue'
-          }`}>
-            {toast.type === NotificationType.SECURITY_ALERT ? (
-              <ShieldAlert size={20} />
-            ) : toast.type === NotificationType.BOOKING_CONFIRMED ? (
-              <CheckCircle2 size={20} />
-            ) : (
-              <Bell size={20} />
-            )}
-          </div>
+      <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', cls)}><Icon className="h-[18px] w-[18px]" aria-hidden /></span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-sm font-semibold text-ink">{toast.title}</p>
+          <span className="shrink-0 text-xs text-muted">Just now</span>
         </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wide text-white line-clamp-1 mt-1">
-              {toast.title}
-            </h4>
-            <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
-              Just now
-            </span>
-          </div>
-          
-          <p className="mt-1 text-xs leading-relaxed text-slate-400 line-clamp-2">
-            {toast.message}
-          </p>
-          
-          {toast.url && (
-            <button
-              onClick={handleAction}
-              className={`group/btn mt-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.15em] transition-all ${
-                theme === 'red' ? 'text-rose-400 hover:text-rose-300' : 'text-accent-blue hover:text-blue-300'
-              }`}
-            >
-              Take Action
-              <ArrowRight size={12} className="transition-transform group-hover/btn:translate-x-1" />
-            </button>
-          )}
-        </div>
-
-        <button
-          onClick={() => onRemove(toast.id)}
-          className="flex-shrink-0 rounded-full p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          <X size={16} />
-        </button>
+        {toast.message && <p className="mt-0.5 line-clamp-2 text-sm text-muted">{toast.message}</p>}
+        {toast.url && (
+          <button type="button" onClick={open} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+            {action} <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
       </div>
-
-      {/* Progress Bar Container */}
-      <div className="absolute bottom-0 left-0 h-1 w-full bg-white/5">
-        <motion.div
-          className={`h-full opacity-60 ${
-            theme === 'red' ? 'bg-rose-500' : theme === 'emerald' ? 'bg-emerald-500' : 'bg-accent-blue'
-          }`}
-          initial={{ width: '100%' }}
-          animate={{ width: '0%' }}
-          transition={{ duration: 8, ease: 'linear' }}
-        />
-      </div>
+      <button type="button" onClick={() => onRemove(toast.id)} aria-label="Dismiss notification" className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-ink/10 hover:text-ink">
+        <X className="h-4 w-4" aria-hidden />
+      </button>
     </motion.div>
   );
 });

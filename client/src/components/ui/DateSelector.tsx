@@ -1,11 +1,5 @@
 import React from 'react';
-import { Calendar } from 'lucide-react';
-
-interface DateOption {
-  iso: string;
-  day: string;
-  date: string;
-}
+import { cn } from '../../utils/cn.js';
 
 interface DateSelectorProps {
   selectedDate: string;
@@ -13,36 +7,41 @@ interface DateSelectorProps {
   daysCount?: number;
 }
 
-export const DateSelector: React.FC<DateSelectorProps> = ({ 
-  selectedDate, 
-  onDateChange, 
-  daysCount = 7 
-}) => {
-  const dates: DateOption[] = Array.from({ length: daysCount }, (_, i) => {
+/** Same date key format the showtime API has always received. */
+const toIso = (d: Date) => d.toISOString().split('T')[0] ?? '';
+
+/** Horizontal day picker (today + next N days). */
+export const DateSelector: React.FC<DateSelectorProps> = ({ selectedDate, onDateChange, daysCount = 7 }) => {
+  const days = Array.from({ length: daysCount }, (_, i) => {
     const d = new Date();
     d.setDate(d.getDate() + i);
     return {
-      iso: d.toISOString().split('T')[0] || '',
-      day: d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
-      date: d.toLocaleDateString('en-US', { day: '2-digit', month: 'short' }).toUpperCase()
+      iso: toIso(d),
+      weekday: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short' }),
+      day: d.getDate(),
+      month: d.toLocaleDateString(undefined, { month: 'short' }),
     };
   });
-
   return (
-    <div className="flex items-center gap-3 bg-white/5 rounded-3xl p-2 border border-white/10 overflow-x-auto no-scrollbar max-w-full">
-      {dates.map((d) => (
-        <button
-          key={d.iso}
-          onClick={() => onDateChange(d.iso)}
-          className={`px-6 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all ${
-            selectedDate === d.iso 
-              ? 'bg-accent-blue text-white shadow-lg shadow-accent-blue/20 scale-105' 
-              : 'text-gray-400 hover:bg-white/5'
-          }`}
-        >
-          <Calendar size={14} /> {selectedDate === d.iso ? 'SELECTED' : d.day}, {d.date}
-        </button>
-      ))}
+    <div role="radiogroup" aria-label="Choose a date" className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+      {days.map((d) => {
+        const active = selectedDate === d.iso;
+        return (
+          <button
+            key={d.iso}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onDateChange(d.iso)}
+            className={cn('flex min-w-[4.5rem] shrink-0 flex-col items-center rounded-ui border px-3 py-2 transition-colors',
+              active ? 'border-primary bg-primary text-primary-fg' : 'border-line bg-surface text-ink hover:border-ink/25')}
+          >
+            <span className={cn('text-xs', active ? 'opacity-90' : 'text-muted')}>{d.weekday}</span>
+            <span className="text-lg font-semibold leading-tight tabular-nums">{d.day}</span>
+            <span className={cn('text-xs', active ? 'opacity-90' : 'text-muted')}>{d.month}</span>
+          </button>
+        );
+      })}
     </div>
   );
 };

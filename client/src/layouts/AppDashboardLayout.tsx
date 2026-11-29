@@ -3,10 +3,11 @@ import { Link, Outlet } from 'react-router-dom';
 import { HelpCircle } from 'lucide-react';
 import { DashboardLayout } from './DashboardLayout.js';
 import { NotificationSetup } from '../components/notifications/NotificationSetup.js';
-import { BalanceBadge } from '../components/chat/components/BalanceBadge.js';
+import { BalanceBadge } from '../features/billing/BalanceBadge.js';
 import { usePresence } from '../hooks/usePresence.js';
 import { useAuthStore } from '../store/authStore.js';
 import { dashboardPrefix } from '../features/platform/useAccount.js';
+import { BrandMark } from '../components/sidebar/BrandMark.js';
 
 interface AppDashboardLayoutProps {
   sidebar: React.ReactNode;
@@ -14,9 +15,8 @@ interface AppDashboardLayoutProps {
 }
 
 /**
- * Shared dashboard shell: sidebar + a compact top bar (wallet balance,
- * notifications, help) + the routed page. Every role's area uses it, so
- * spacing and typography stay consistent across dashboards.
+ * Shared dashboard shell for every role: sidebar, header (wallet balance,
+ * notifications, help) and the routed page.
  */
 export const AppDashboardLayout: React.FC<AppDashboardLayoutProps> = ({ sidebar, wrapper: Wrapper }) => {
   usePresence();
@@ -24,21 +24,24 @@ export const AppDashboardLayout: React.FC<AppDashboardLayoutProps> = ({ sidebar,
   const supportPath = role === 'super_admin' || role === 'admin' ? '/admin/issues' : `${dashboardPrefix(role)}/support`;
 
   const content = (
-    <DashboardLayout sidebar={sidebar}>
-      {/* Top bar. Leaves a left gutter below LG for the fixed hamburger button. */}
-      <div className="mb-4 sm:mb-5 flex items-center justify-end gap-2 flex-shrink-0 pl-12 lg:pl-0 min-h-9">
-        <BalanceBadge />
-        <NotificationSetup />
-        <Link
-          to={supportPath}
-          aria-label="Help & support"
-          title="Help & support"
-          className="flex w-9 h-9 items-center justify-center bg-white/5 border border-white/10 rounded-lg text-slate-400 hover:text-white transition-colors hover:bg-white/10"
-        >
-          <HelpCircle size={16} aria-hidden />
-        </Link>
-      </div>
-
+    <DashboardLayout
+      sidebar={sidebar}
+      mobileBrand={<BrandMark compact />}
+      headerActions={
+        <>
+          <BalanceBadge />
+          <NotificationSetup />
+          <Link
+            to={supportPath}
+            aria-label="Help and support"
+            title="Help and support"
+            className="flex h-9 w-9 items-center justify-center rounded-ui text-muted transition-colors hover:bg-ink/10 hover:text-ink"
+          >
+            <HelpCircle size={18} aria-hidden />
+          </Link>
+        </>
+      }
+    >
       <Outlet />
     </DashboardLayout>
   );

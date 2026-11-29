@@ -35,17 +35,32 @@ export const clampTtlMinutes = (raw: unknown, fallback: number): number => {
  */
 export type SignedScope = 'read' | 'write';
 
-export const signConversation = (conversationId: string, expiresAt: number): string =>
-  hmacHex(`conv:${conversationId}:${expiresAt}`);
+/**
+ * Guest chat link signature. The conversation's `linkVersion` is part of the
+ * signed payload, so bumping it (POST /api/chat/conversations/:id/revoke-guest-link)
+ * invalidates every link issued before.
+ */
+export const signConversation = (conversationId: string, expiresAt: number, linkVersion = 0): string =>
+  hmacHex(`conv:${conversationId}:${expiresAt}:v${linkVersion}`);
+
 
 export const verifyConversationSignature = (
   conversationId: string,
   signature: string,
   expiresAt: number,
+  linkVersion = 0,
 ): boolean => {
   if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) return false;
-  return safeEqual(signConversation(conversationId, expiresAt), signature);
+  return safeEqual(signConversation(conversationId, expiresAt, linkVersion), signature);
 };
+
+/**
+ * Stable per-conversation guest identity. Derived (HMAC) from the
+ * conversation id, so every valid link to the conversation maps to the same
+ * guest — independent of the display name, which may be absent or change.
+ */
+export const deriveGuestId = (conversationId: string): string =>
+  `g_${hmacHex(`chat-guest:${conversationId}`).slice(0, 32)}`;
 
 export const signId = (id: string, timestamp: string | number): string =>
   hmacHex(`id:${id}:${timestamp}`);

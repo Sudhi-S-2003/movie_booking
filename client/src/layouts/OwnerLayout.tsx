@@ -1,8 +1,8 @@
 import React from 'react';
-import { BarChart3, Layout as LayoutIcon, Clock, Settings, LifeBuoy, MessageCircle, KeyRound, Puzzle, ShieldCheck, Bot } from 'lucide-react';
+import { BarChart3, Layout as LayoutIcon, Clock, Settings, LifeBuoy, MessageCircle, KeyRound, Puzzle, ShieldCheck, Bot, Ticket } from 'lucide-react';
 
 import { AppDashboardLayout } from './AppDashboardLayout.js';
-import { OwnerProvider } from '../pages/dashboards/owner/context/OwnerContext.js';
+import { OwnerProvider } from '../features/movies/operations/context/OwnerContext.js';
 import { DashboardSidebar, type SidebarConfig } from '../components/sidebar/index.js';
 
 import { useLogout } from '../hooks/useLogout.js';
@@ -16,15 +16,16 @@ const config: SidebarConfig = {
     title: 'OWNER',
     accent: 'HUB',
     accentColor: 'text-accent-pink',
-    subtitle: 'Theatre Management',
+    subtitle: 'Theatre console',
   },
   groups: [
     {
       label: 'Operations',
       items: [
         { icon: BarChart3, label: 'Dashboard', to: '/owner/overview', colorClass: 'text-accent-pink' },
-        { icon: LayoutIcon, label: 'Screens', to: '/owner/architecture', colorClass: 'text-accent-blue' },
+        { icon: LayoutIcon, label: 'Seat layouts', to: '/owner/architecture', colorClass: 'text-accent-blue' },
         { icon: Clock, label: 'Showtimes', to: '/owner/timeline', colorClass: 'text-accent-purple' },
+        { icon: Ticket, label: 'Box office', to: '/owner/box-office', colorClass: 'text-accent-pink' },
       ],
     },
     {

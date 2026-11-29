@@ -1,17 +1,10 @@
 import { EmitterSocket } from '../emitter-socket.js';
+import { NS } from '../events.js';
 
-/**
- * Support list socket — user-scoped issue list events.
- * JWT-authenticated: server auto-joins the user's room from the token.
- * No client-sent userId needed (server uses socket.data.userId).
- *
- * Events: unread_changed, issue_updated
- */
+/** Support list — user-scoped badge/list events (signed-in only). Events: unread_changed, issue_updated */
 class SupportListSocketService extends EmitterSocket {
   constructor() {
-    super('/support-list', true); // authenticated
-    this.forward('unread_changed');
-    this.forward('issue_updated');
+    super(NS.supportList, 'user');
   }
 }
 

@@ -1,5 +1,5 @@
-import ApiError from '../../services/error/ApiError.js';
-import { ERROR_CODES, HTTP_STATUS } from '../../services/error/error.constant.js';
+import ApiError from './ApiError.js';
+import { ERROR_CODES, HTTP_STATUS } from './error.constants.js';
 
 export { ApiError };
 

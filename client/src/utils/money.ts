@@ -7,8 +7,9 @@ export const MICROS = 1_000_000;
 export const formatMoney = (micros: number | null | undefined, currency = 'INR'): string => {
   if (micros === null || micros === undefined || Number.isNaN(micros)) return '—';
   const value = micros / MICROS;
-  // Small per-unit prices need more precision than whole-rupee balances.
-  const digits = Math.abs(value) > 0 && Math.abs(value) < 1 ? 4 : 2;
+  // Below ₹1 show the exact amount (up to 6 decimals = whole micros): per-unit prices like ₹0.01756 must not round to ₹0.0176.
+  const abs = Math.abs(value);
+  const digits = abs > 0 && abs < 1 ? 6 : 2;
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: digits }).format(value);
 };
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useBookingStore } from '../store/bookingStore.js';
 import { useAuthStore } from '../store/authStore.js';
@@ -7,64 +7,67 @@ import { useBookingSession } from '../providers/BookingSessionProvider.js';
 import { bookingSocket } from '../services/socket/index.js';
 import { bookingsApi } from '../services/api/index.js';
 import { SeatStatus } from '../constants/enums.js';
-import { normalizeTier, PRICE_MAP } from '../components/booking/constants.js';
+import { toast } from '../utils/toast.js';
+import {
+  blockOf, findBestRun, findBlock, leavesSingleGap, seatTiers, tierPrices, tierSections as buildSections,
+  type LayoutRow, type PricingOverride,
+} from '../features/movies/components/booking/seatEngine.js';
 
-interface TierSection {
-  tier: string;
-  rows: any[];
-  price: number;
-}
+export const MAX_SEATS = 10;
+const HOLD_SECONDS = 600;
 
+/**
+ * Seat selection for one showtime.
+ *  - Live seat state over the booking socket (others' holds and bookings).
+ *  - Pick a party size to select a whole block in one tap (centred on the
+ *    tapped seat, never across an aisle), or pick seats one by one.
+ *  - Never strands a single empty seat next to a selection.
+ *  - Seats are held on the server; a failed hold is rolled back and explained.
+ *  - Prices follow the showtime's own pricing (same rules as the server).
+ */
 export const useSeatBooking = () => {
   const { showtimeId } = useParams();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuthStore();
-  const {
-    selectedSeats,
-    toggleSeat,
-    clearSelection,
-    addReservationId,
-    setShowtime: setGlobalShowtime,
-  } = useBookingStore();
-  const { lockedSeats, emitLock, emitRelease } = useSeatTracking();
+  const { selectedSeats, toggleSeat, clearSelection, addReservationId, setShowtime: setGlobalShowtime } = useBookingStore();
+  const { lockedSeats } = useSeatTracking();
   const { showtime, setShowtime: setProviderShowtime } = useBookingSession();
 
-  const [timeLeft, setTimeLeft] = useState(600);
-  const [zoom, setZoom] = useState(1);
-  const [seatCount, setSeatCount] = useState<number | null>(null);
-  const seatScrollRef = useRef<HTMLDivElement>(null);
+  const [timeLeft, setTimeLeft] = useState(HOLD_SECONDS);
+  const [seatCount, setSeatCount] = useState<number | null>(2);
+  const [loadError, setLoadError] = useState(false);
 
+  // ── Live seat state ───────────────────────────────────────────────────
   useEffect(() => {
-    bookingSocket.connect();
-
-    if (showtimeId) {
-      bookingSocket.joinRoom(showtimeId);
-      setGlobalShowtime(showtimeId);
-
-      if (!showtime) {
-        bookingsApi.getShowtimeDetails(showtimeId).then(res => {
+    if (!showtimeId) return;
+    setGlobalShowtime(showtimeId);
+    // After a reconnect, events may have been missed: re-read seat state.
+    const resync = () => {
+      bookingsApi.getShowtimeDetails(showtimeId)
+        .then((res) => bookingSocket.initializeSeats(res.reservations || []))
+        .catch(() => undefined);
+    };
+    const release = bookingSocket.watchShowtime(showtimeId, resync);
+    if (!showtime) {
+      bookingsApi.getShowtimeDetails(showtimeId)
+        .then((res) => {
           setProviderShowtime(res.showtime);
           bookingSocket.initializeSeats(res.reservations || []);
-        });
-      }
+        })
+        .catch(() => setLoadError(true));
     }
-
-    return () => {
-      if (showtimeId) bookingSocket.leaveRoom(showtimeId);
-      bookingSocket.disconnect();
-    };
+    return release;
   }, [showtimeId, setGlobalShowtime, showtime, setProviderShowtime]);
 
+  // ── Hold timer: selected seats are released when it runs out ───────────
   useEffect(() => {
-    if (selectedSeats.length === 0) {
-      setTimeLeft(600);
-      return;
-    }
+    if (selectedSeats.length === 0) { setTimeLeft(HOLD_SECONDS); return; }
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearSelection();
-          return 600;
+          toast.info('Your seat hold expired. Please choose your seats again.');
+          return HOLD_SECONDS;
         }
         return prev - 1;
       });
@@ -72,230 +75,101 @@ export const useSeatBooking = () => {
     return () => clearInterval(timer);
   }, [selectedSeats.length, clearSelection]);
 
-  const formatTime = useCallback((seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  }, []);
+  // ── Derived data ──────────────────────────────────────────────────────
+  const screen = showtime?.screenId as { layout?: LayoutRow[] } | undefined;
+  const layout = screen?.layout;
+  const prices = useMemo(() => tierPrices((showtime as { pricingOverrides?: PricingOverride[] } | null)?.pricingOverrides), [showtime]);
+  const tiers = useMemo(() => seatTiers(layout), [layout]);
+  const sections = useMemo(() => buildSections(layout, prices), [layout, prices]);
+  const priceOf = useCallback((id: string) => prices[tiers.get(id) ?? 'standard'] ?? prices.standard ?? 0, [prices, tiers]);
+  const totalPrice = useMemo(() => selectedSeats.reduce((sum, s) => sum + s.price, 0), [selectedSeats]);
+  const selectedIds = useMemo(() => new Set(selectedSeats.map((s) => s.id)), [selectedSeats]);
 
-  const totalPrice = useMemo(
-    () => selectedSeats.reduce((sum, seat) => sum + seat.price, 0),
-    [selectedSeats]
-  );
+  const isFree = useCallback((id: string) => {
+    const status = lockedSeats[id];
+    if (status === SeatStatus.BOOKED) return false;
+    if (status === SeatStatus.LOCKED && !selectedIds.has(id)) return false;
+    return tiers.has(id);
+  }, [lockedSeats, selectedIds, tiers]);
 
-  const getSeatInfo = useCallback((seatId: string) => {
-    const screen = showtime?.screenId;
-    let tier = 'standard';
-    if (screen?.layout) {
-      for (const row of screen.layout) {
-        if (row.type !== 'row') continue;
-        for (const col of row.columns) {
-          if (col.type === 'seat' && `${row.name}-${col.name}` === seatId) {
-            tier = normalizeTier(col.priceGroup);
-            return { tier, price: PRICE_MAP[tier] || 150 };
-          }
-        }
-      }
-    }
-    return { tier, price: PRICE_MAP[tier] || 150 };
-  }, [showtime]);
-
-  const findConsecutiveSeats = useCallback((clickedSeatId: string, count: number): string[] => {
-    const screen = showtime?.screenId;
-    if (!screen?.layout) return [clickedSeatId];
-
-    const [rowName] = clickedSeatId.split('-');
-    const row = screen.layout.find((r: any) => r.type === 'row' && r.name === rowName);
-    if (!row) return [clickedSeatId];
-
-    const allSeats: string[] = [];
-    for (const col of row.columns) {
-      if (col.type !== 'seat') continue;
-      const sid = `${rowName}-${col.name}`;
-      const status = lockedSeats[sid];
-      const isBooked = status === SeatStatus.BOOKED;
-      const isLockedByOther = status === SeatStatus.LOCKED && !selectedSeats.some(s => s.id === sid);
-      if (!isBooked && !isLockedByOther) {
-        allSeats.push(sid);
-      }
-    }
-
-    const clickedIdx = allSeats.indexOf(clickedSeatId);
-    if (clickedIdx === -1) return [clickedSeatId];
-
-    let bestWindow: string[] = [];
-    for (let start = Math.max(0, clickedIdx - count + 1); start <= clickedIdx; start++) {
-      const end = start + count;
-      if (end > allSeats.length) continue;
-      const window = allSeats.slice(start, end);
-      let consecutive = true;
-      for (let i = 1; i < window.length; i++) {
-        const prevColIdx = row.columns.findIndex((c: any) => c.type === 'seat' && `${rowName}-${c.name}` === window[i - 1]);
-        const currColIdx = row.columns.findIndex((c: any) => c.type === 'seat' && `${rowName}-${c.name}` === window[i]);
-        let hasGap = false;
-        for (let j = prevColIdx + 1; j < currColIdx; j++) {
-          if (row.columns[j].type === 'seat') { hasGap = true; break; }
-        }
-        if (hasGap) { consecutive = false; break; }
-      }
-      if (consecutive) { bestWindow = window; break; }
-    }
-
-    return bestWindow.length > 0 ? bestWindow : [clickedSeatId];
-  }, [showtime, lockedSeats, selectedSeats]);
-
-  const lockSeatOnServer = useCallback(async (sid: string) => {
-    if (!showtimeId || !isAuthenticated) return;
-    const { price } = getSeatInfo(sid);
-    try {
-      const res = await bookingsApi.lockSeats(showtimeId, [sid], [price]);
-      const reservation = res.reservations?.[0] ?? res.reservation;
-      if (reservation) {
-        addReservationId(reservation._id, sid);
-      }
-    } catch (e) {
-      console.error('Failed to lock seat', sid);
-    }
-  }, [showtimeId, isAuthenticated, getSeatInfo, addReservationId]);
-
-  const lockSeatsOnServer = useCallback(async (sids: string[]) => {
-    if (!showtimeId || !isAuthenticated || sids.length === 0) return;
-    const prices = sids.map(sid => getSeatInfo(sid).price);
-    try {
-      const res = await bookingsApi.lockSeats(showtimeId, sids, prices);
-      const reservations = res.reservations || [res.reservation];
-      reservations.forEach((r: any, i: number) => {
-        addReservationId(r._id, sids[i]);
-      });
-    } catch (e) {
-      console.error('Failed to bulk lock seats', sids);
-    }
-  }, [showtimeId, isAuthenticated, getSeatInfo, addReservationId]);
-
-  const unlockSeatOnServer = useCallback(async (sid: string) => {
-    if (!showtimeId || !isAuthenticated) return;
-    try {
-      await bookingsApi.unlockSeats(showtimeId, [sid]);
-    } catch (e) {
-      console.error('Failed to unlock seat', sid);
-    }
+  // ── Server holds ──────────────────────────────────────────────────────
+  const release = useCallback(async (ids: string[]) => {
+    if (!showtimeId || ids.length === 0) return;
+    if (isAuthenticated) await bookingsApi.unlockSeats(showtimeId, ids).catch(() => undefined);
   }, [showtimeId, isAuthenticated]);
 
-  const unlockSeatsOnServer = useCallback(async (sids: string[]) => {
-    if (!showtimeId || !isAuthenticated || sids.length === 0) return;
+  /** Select seats optimistically, then hold them on the server; roll back on failure. */
+  const hold = useCallback(async (ids: string[]) => {
+    if (!showtimeId || ids.length === 0) return;
+    ids.forEach((id) => toggleSeat(id, priceOf(id)));
+    if (!isAuthenticated) return; // held for real after sign-in at checkout
     try {
-      await bookingsApi.unlockSeats(showtimeId, sids);
-    } catch (e) {
-      console.error('Failed to bulk unlock seats', sids);
+      const res = await bookingsApi.lockSeats(showtimeId, ids, ids.map(priceOf));
+      res.reservations.forEach((r: { _id: string; seatId?: string }, i: number) => addReservationId(r._id, r.seatId ?? ids[i]!));
+    } catch {
+      const still = new Set(useBookingStore.getState().selectedSeats.map((s) => s.id));
+      ids.forEach((id) => { if (still.has(id)) toggleSeat(id, priceOf(id)); });
+      toast.error(ids.length > 1 ? 'Some of those seats were just taken. Please pick again.' : `Seat ${ids[0]} was just taken. Please pick another.`);
     }
-  }, [showtimeId, isAuthenticated]);
-
-  const MAX_SEATS = 10;
-
-  const handleSeatClick = useCallback(async (seatId: string) => {
-    if (!showtimeId) return;
-    const isSelected = selectedSeats.some(s => s.id === seatId);
-    const { price } = getSeatInfo(seatId);
-    const maxAllowed = seatCount ?? MAX_SEATS;
-
-    if (seatCount !== null && !isSelected) {
-      const seatsToSelect = findConsecutiveSeats(seatId, seatCount);
-      const prevSeats = [...selectedSeats];
-
-      if (prevSeats.length > 0) {
-        clearSelection();
-        prevSeats.forEach(prev => emitRelease(showtimeId, prev.id));
-        unlockSeatsOnServer(prevSeats.map(p => p.id));
-      }
-
-      seatsToSelect.forEach(sid => {
-        const info = getSeatInfo(sid);
-        emitLock(showtimeId, sid);
-        toggleSeat(sid, info.price);
-      });
-      lockSeatsOnServer(seatsToSelect);
-      return;
-    }
-
-    if (!isSelected) {
-      if (selectedSeats.length >= maxAllowed) return;
-
-      emitLock(showtimeId, seatId);
-      toggleSeat(seatId, price);
-      lockSeatOnServer(seatId);
-    } else {
-      emitRelease(showtimeId, seatId);
-      toggleSeat(seatId, price);
-      unlockSeatOnServer(seatId);
-    }
-  }, [showtimeId, selectedSeats, getSeatInfo, seatCount, findConsecutiveSeats, clearSelection, emitLock, emitRelease, toggleSeat, lockSeatOnServer, lockSeatsOnServer, unlockSeatOnServer, unlockSeatsOnServer]);
-
-  const tierSections = useMemo<TierSection[]>(() => {
-    if (!showtime?.screenId?.layout) return [];
-
-    const layout = showtime.screenId.layout;
-    const sections: TierSection[] = [];
-    let currentTier: string | null = null;
-    let currentRows: any[] = [];
-
-    layout.forEach((row: any) => {
-      if (row.type === 'space') {
-        if (currentRows.length > 0 && currentTier) {
-          sections.push({ tier: currentTier, rows: currentRows, price: PRICE_MAP[currentTier] || 150 });
-          currentRows = [];
-          currentTier = null;
-        }
-        currentRows = [];
-        return;
-      }
-
-      const seatCols = (row.columns || []).filter((c: any) => c.type === 'seat');
-      if (seatCols.length === 0) return;
-
-      const rowTier = normalizeTier(seatCols[0]?.priceGroup);
-
-      if (rowTier !== currentTier) {
-        if (currentRows.length > 0 && currentTier) {
-          sections.push({ tier: currentTier, rows: currentRows, price: PRICE_MAP[currentTier] || 150 });
-        }
-        currentTier = rowTier;
-        currentRows = [row];
-      } else {
-        currentRows.push(row);
-      }
-    });
-
-    if (currentRows.length > 0 && currentTier) {
-      sections.push({ tier: currentTier, rows: currentRows, price: PRICE_MAP[currentTier] || 150 });
-    }
-
-    return sections;
-  }, [showtime]);
-
-  const releaseAllSeats = useCallback(async () => {
-    if (!showtimeId) return;
-    const seats = useBookingStore.getState().selectedSeats;
-    if (seats.length === 0) return;
-    seats.forEach(seat => emitRelease(showtimeId, seat.id));
-    try {
-      await bookingsApi.unlockSeats(showtimeId, seats.map(s => s.id));
-    } catch {}
-  }, [showtimeId, emitRelease]);
+  }, [showtimeId, isAuthenticated, toggleSeat, priceOf, addReservationId]);
 
   const handleClear = useCallback(async () => {
-    await releaseAllSeats();
+    const ids = useBookingStore.getState().selectedSeats.map((s) => s.id);
     clearSelection();
-  }, [releaseAllSeats, clearSelection]);
+    await release(ids);
+  }, [clearSelection, release]);
 
+  // ── Seat taps ─────────────────────────────────────────────────────────
+  const handleSeatClick = useCallback(async (seatId: string) => {
+    if (!showtimeId) return;
+    const current = useBookingStore.getState().selectedSeats.map((s) => s.id);
 
-  const handleSeatCountChange = useCallback((n: number) => {
-    if (seatCount === n) {
-      setSeatCount(null);
+    // Tapping a selected seat: in party mode start over, otherwise drop that seat.
+    if (selectedIds.has(seatId)) {
+      if (seatCount) { await handleClear(); return; }
+      toggleSeat(seatId, priceOf(seatId));
+      await release([seatId]);
       return;
     }
-    if (selectedSeats.length > n) handleClear();
+    if (!isFree(seatId)) return;
+
+    if (seatCount) {
+      // Party partly picked → this tap adds the rest; complete party → start over.
+      const adding = current.length > 0 && current.length < seatCount;
+      const need = adding ? seatCount - current.length : seatCount;
+      const free = (id: string) => isFree(id) && !selectedIds.has(id);
+      let pick = findBlock(layout, seatId, need, free) ?? findBestRun(layout, seatId, need, free);
+      if (pick.length === 0) return;
+      if (!adding && current.length) {
+        current.forEach((id) => toggleSeat(id, priceOf(id)));
+        await release(current);
+      }
+      pick = pick.slice(0, need);
+      await hold(pick);
+      const total = (adding ? current.length : 0) + pick.length;
+      if (total < seatCount) {
+        const left = seatCount - total;
+        toast.info(`${total} of ${seatCount} seats picked here. Tap another seat to add the remaining ${left}.`);
+      }
+      return;
+    }
+
+    if (current.length >= MAX_SEATS) {
+      toast.info(`You can book up to ${MAX_SEATS} seats at a time.`);
+      return;
+    }
+    const taken = new Set([...current, seatId]);
+    if (leavesSingleGap(blockOf(layout, seatId), isFree, taken)) {
+      toast.info("Please don't leave a single empty seat between seats. Pick the seat next to it instead.");
+      return;
+    }
+    await hold([seatId]);
+  }, [showtimeId, selectedIds, seatCount, isFree, layout, priceOf, toggleSeat, release, hold, handleClear]);
+
+  const handleSeatCountChange = useCallback((n: number | null) => {
     setSeatCount(n);
-  }, [seatCount, selectedSeats.length, handleClear]);
+    if (n !== null && selectedSeats.length > 0 && selectedSeats.length !== n) void handleClear();
+  }, [selectedSeats.length, handleClear]);
 
   const proceedToCheckout = useCallback(() => {
     if (!isAuthenticated) {
@@ -305,24 +179,12 @@ export const useSeatBooking = () => {
     navigate('/checkout');
   }, [isAuthenticated, navigate, showtimeId]);
 
+  const formatTime = useCallback((s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, []);
+
   return {
-    showtimeId,
-    showtime,
-    selectedSeats,
-    lockedSeats,
-    timeLeft,
-    zoom,
-    seatCount,
-    totalPrice,
-    tierSections,
-    seatScrollRef,
-    setZoom,
-    setSeatCount,
-    formatTime,
-    handleSeatClick,
-    handleSeatCountChange,
-    handleClear,
-    proceedToCheckout,
-    navigate,
+    showtimeId, showtime, loadError, layout, sections, prices, tiers,
+    selectedSeats, selectedIds, lockedSeats, isFree,
+    seatCount, timeLeft, totalPrice, formatTime,
+    handleSeatClick, handleSeatCountChange, handleClear, proceedToCheckout, navigate,
   };
 };

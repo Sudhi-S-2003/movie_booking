@@ -11,6 +11,9 @@ export const moviesApi = {
   list: (params?: MoviesListQuery) =>
     http.get<MoviesListResponse>('/movies', { params: params as Record<string, unknown> }),
 
+  /** Genres and languages present in the catalog (for the browse filters). */
+  facets: () => http.get<{ success: boolean; genres: string[]; languages: string[] }>('/movies/facets'),
+
   getById: (id: string) => http.get<MovieResponse>(`/movies/${id}`),
 
   create: (data: Partial<Movie>) => http.post<MovieResponse>('/movies', data),

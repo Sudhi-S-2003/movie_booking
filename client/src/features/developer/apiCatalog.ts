@@ -6,7 +6,8 @@
  */
 
 export type HttpMethod = 'GET' | 'POST' | 'DELETE';
-export type AuthKind = 'apiKey' | 'signedLink';
+/** apiKey: x-api-key/x-api-secret · signedLink: signature query · clientSecret: OAuth client credentials · bearer: OAuth access token · browser: a page the user's browser opens. */
+export type AuthKind = 'apiKey' | 'signedLink' | 'clientSecret' | 'bearer' | 'browser';
 
 export interface FieldDoc {
   name: string;
@@ -255,6 +256,101 @@ export const API_SERVICES: ServiceDoc[] = [
         ],
         exampleBody: { action: 'v2-commit', message: 'Update title', changes: [{ path: 'index.html', type: 'modify', content: '<h1>Hello</h1>' }] },
         exampleResponse: { success: true, message: 'Commit created successfully', data: { commitId: '…', message: 'Update title' } },
+      },
+    ],
+  },
+  {
+    id: 'captcha',
+    name: 'Captcha',
+    serviceKey: 'auth',
+    apiKeyCategory: 'auth',
+    summary: 'Standalone captcha for your own forms. Your server requests a challenge, shows the image, then verifies the visitor’s answer. Challenges are single-use, expire after 3 minutes and only verify with the key owner that created them. Each verification is billed.',
+    endpoints: [
+      {
+        id: 'captcha-create',
+        method: 'POST',
+        path: '/v1/captcha',
+        title: 'Create a challenge',
+        description: 'Returns an image (data URL) to display and a challengeId to send back with the answer.',
+        auth: 'apiKey',
+        body: [
+          { name: 'style', type: '"rotated" | "straight"', description: 'Character style. Default "rotated".' },
+          { name: 'format', type: '"png" | "webp" | "jpeg"', description: 'Image format. Default "png".' },
+        ],
+        exampleBody: { style: 'rotated', format: 'png' },
+        exampleResponse: { success: true, data: { challengeId: '6650f1…', image: 'data:image/png;base64,iVBOR…', expiresAt: 1716400180000 } },
+      },
+      {
+        id: 'captcha-verify',
+        method: 'POST',
+        path: '/v1/captcha/verify',
+        title: 'Verify an answer',
+        description: 'Answers are case-insensitive. The challenge is consumed by this call whether the answer is right or wrong — request a new one to retry.',
+        auth: 'apiKey',
+        body: [
+          { name: 'challengeId', type: 'string', required: true, description: 'From "Create a challenge".' },
+          { name: 'answer', type: 'string', required: true, description: 'What the visitor typed.' },
+        ],
+        exampleBody: { challengeId: '6650f1…', answer: 'X7KQ' },
+        exampleResponse: { success: true, data: { success: true } },
+        notes: ['Returns 402 when your wallet or credit limit is exhausted.'],
+      },
+    ],
+  },
+  {
+    id: 'sign-in',
+    name: 'Sign in with this platform (OAuth 2.0 / OpenID Connect)',
+    serviceKey: 'auth',
+    apiKeyCategory: 'none — register an app on the Sign-in Apps page',
+    summary: 'Let people sign in to your app with their account here. Standard authorization-code flow with PKCE (S256, required). Discovery: /.well-known/openid-configuration on the API host. Each successful sign-in is billed to the app owner.',
+    endpoints: [
+      {
+        id: 'oauth-authorize',
+        method: 'GET',
+        path: '/oauth/authorize (web app, not the API)',
+        title: '1. Send the user to the consent page',
+        description: 'Redirect the browser to the web app’s /oauth/authorize with these query parameters. The user signs in if needed and approves; the browser returns to your redirect_uri with ?code=…&state=… (or ?error=access_denied).',
+        auth: 'browser',
+        query: [
+          { name: 'client_id', type: 'string', required: true, description: 'From Sign-in Apps.' },
+          { name: 'redirect_uri', type: 'string', required: true, description: 'Must exactly match a registered URL.' },
+          { name: 'response_type', type: '"code"', required: true, description: 'Authorization code flow.' },
+          { name: 'scope', type: 'string', description: 'Space separated: openid (always), profile, email.' },
+          { name: 'state', type: 'string', description: 'Random value you verify on return (CSRF protection).' },
+          { name: 'code_challenge', type: 'string', required: true, description: 'BASE64URL(SHA256(code_verifier)).' },
+          { name: 'code_challenge_method', type: '"S256"', required: true, description: 'Only S256 is accepted.' },
+          { name: 'nonce', type: 'string', description: 'Echoed in the ID token.' },
+        ],
+        exampleResponse: { redirect: 'https://yourapp.com/callback?code=Qm9…&state=af0ifjsldkj' },
+        notes: ['The code is valid for 60 seconds and works once.'],
+      },
+      {
+        id: 'oauth-token',
+        method: 'POST',
+        path: '/oauth/token',
+        title: '2. Exchange the code for tokens (server-side)',
+        description: 'Send as application/x-www-form-urlencoded or JSON. Authenticate with client_id/client_secret in the body or HTTP Basic. Verify the ID token (HS256) with your client secret: check iss, aud = your client_id, exp and nonce.',
+        auth: 'clientSecret',
+        body: [
+          { name: 'grant_type', type: '"authorization_code"', required: true, description: 'Grant type.' },
+          { name: 'code', type: 'string', required: true, description: 'From the redirect.' },
+          { name: 'redirect_uri', type: 'string', required: true, description: 'Same value used in step 1.' },
+          { name: 'code_verifier', type: 'string', required: true, description: 'The PKCE verifier you generated.' },
+          { name: 'client_id', type: 'string', required: true, description: 'Your app’s client ID.' },
+          { name: 'client_secret', type: 'string', required: true, description: 'Your app’s secret (server-side only).' },
+        ],
+        exampleBody: { grant_type: 'authorization_code', code: 'Qm9…', redirect_uri: 'https://yourapp.com/callback', code_verifier: 'dBjftJeZ4CVP…', client_id: 'cl_…', client_secret: 'cs_…' },
+        exampleResponse: { access_token: 'at_…', token_type: 'Bearer', expires_in: 3600, id_token: 'eyJhbGciOiJIUzI1NiJ9…', scope: 'openid profile email' },
+        notes: ['Errors follow RFC 6749: { "error": "invalid_grant", "error_description": "…" }.'],
+      },
+      {
+        id: 'oauth-userinfo',
+        method: 'GET',
+        path: '/oauth/userinfo',
+        title: '3. Read the user profile',
+        description: 'Returns the claims allowed by the granted scopes.',
+        auth: 'bearer',
+        exampleResponse: { sub: '6650a1…', name: 'Jane Cooper', preferred_username: 'jane', email: 'jane@example.com', email_verified: false },
       },
     ],
   },

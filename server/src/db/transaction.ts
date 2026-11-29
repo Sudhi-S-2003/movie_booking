@@ -1,5 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
-import ApiError from '../services/error/ApiError.js';
+import ApiError from '../core/http/ApiError.js';
 
 const isUnsupported = (err: unknown) =>
   /replica set|Transaction numbers are only allowed|Transactions are not supported/i.test(String((err as Error)?.message));

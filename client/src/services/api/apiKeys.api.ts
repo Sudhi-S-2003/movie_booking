@@ -3,7 +3,7 @@ import type { Pagination } from '../../types/api.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type ApiKeyCategory = 'chat' | 'code-share' | 'code-share-v2';
+export type ApiKeyCategory = 'chat' | 'code-share' | 'code-share-v2' | 'auth';
 
 export interface ApiKeyRecord {
   _id:        string;
@@ -37,6 +37,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   chat: 'Chat',
   'code-share': 'Code Share (V1)',
   'code-share-v2': 'Code Share (V2)',
+  auth: 'Authentication (Captcha)',
   api: 'API',
 };
 

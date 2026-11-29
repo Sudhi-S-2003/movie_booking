@@ -80,7 +80,7 @@ export interface Movie {
   certification: string;
   language: string;
   rating?: number;
-  interestedUsers: ID[];
+  interestedCount: number;
   cast: MovieCastMember[];
   crew: MovieCrewMember[];
   tags: string[];

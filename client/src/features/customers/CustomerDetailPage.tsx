@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, UserCog } from 'lucide-react';
-import { DashboardPage } from '../../components/dashboard/DashboardPage.js';
+import { ArrowLeft, UserCog, Wallet } from 'lucide-react';
+import { WalletTopUpModal } from '../billing/WalletTopUpModal.js';
 import { SEO } from '../../components/common/SEO.js';
 import { manageApi, servicesApi, billingApi } from '../../services/api/platform.api.js';
 import { formatMoney, toMicros, MICROS } from '../../utils/money.js';
 import { toast } from '../../utils/toast.js';
+import { confirmDialog } from '../../utils/confirm.js';
 import type { BillingMode, ManagedAccount } from '../../types/platform.js';
 import { useAccount, can, ROLE_LABELS, dashboardPrefix } from '../platform/useAccount.js';
-import { Badge, Button, Field, Input, Panel, QueryState, Select, StatCard } from '../platform/ui.js';
+import { Badge, Button, buttonClass, Dropdown, Field, Input, PageHeader, Panel, QueryState, StatCard, Switch } from '../../components/ui/index.js';
 import { errorMessage } from '../platform/format.js';
 
 const useInvalidate = (id: string) => {
@@ -36,8 +37,8 @@ const StatusActions = ({ account }: { account: ManagedAccount }) => {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (account.isProtected) return <p className="text-sm text-slate-400">This account is protected and cannot be changed.</p>;
-  if (!account.canManage) return <p className="text-sm text-slate-400">You can view this account but not manage it.</p>;
+  if (account.isProtected) return <p className="text-sm text-muted">This account is protected and cannot be changed.</p>;
+  if (!account.canManage) return <p className="text-sm text-muted">You can view this account but not manage it.</p>;
 
   return (
     <div className="space-y-4">
@@ -53,7 +54,10 @@ const StatusActions = ({ account }: { account: ManagedAccount }) => {
         {account.status === 'suspended' && <Button loading={act.isPending} onClick={() => act.mutate('reactivate')}>Reactivate</Button>}
         {account.status !== 'closed' && can(me, 'users.close') && (
           <Button variant="danger" disabled={reason.trim().length < 3} loading={act.isPending}
-            onClick={() => { if (window.confirm(`Close ${account.name}'s account? This cannot be undone.`)) act.mutate('close'); }}>Close account</Button>
+            onClick={async () => {
+              if (!(await confirmDialog({ title: `Close ${account.name}'s account?`, message: 'This cannot be undone.', tone: 'danger', confirmText: 'Close account' }))) return;
+              act.mutate('close');
+            }}>Close account</Button>
         )}
         {can(me, 'resellers.promote') && account.role === 'user' && <Button variant="secondary" loading={act.isPending} onClick={() => act.mutate('make_reseller')}>Make reseller</Button>}
         {can(me, 'resellers.promote') && account.role === 'reseller' && <Button variant="secondary" loading={act.isPending} onClick={() => act.mutate('make_user')}>Make customer</Button>}
@@ -76,20 +80,15 @@ const ServicesPanel = ({ account }: { account: ManagedAccount }) => {
   const editable = account.canManage && can(me, 'services.assign');
   return (
     <QueryState isLoading={q.isLoading} error={q.error} onRetry={() => void q.refetch()}>
-      <ul className="divide-y divide-white/5">
+      <ul className="divide-y divide-line">
         {q.data?.map((s) => (
           <li key={s.key} className="flex items-center justify-between gap-3 py-2.5">
             <div>
               <p className="text-sm font-semibold">{s.name}</p>
-              <p className="text-xs text-slate-500">{s.usable ? 'In use' : s.allowed ? 'Allowed, switched off by the account' : 'Not allowed'}</p>
+              <p className="text-xs text-muted">{s.usable ? 'In use' : s.allowed ? 'Allowed, switched off by the account' : 'Not allowed'}</p>
             </div>
             {editable ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
-                <input type="checkbox" className="h-4 w-4 accent-sky-500" checked={s.allowed}
-                  disabled={assign.isPending} onChange={(e) => assign.mutate({ key: s.key, allowed: e.target.checked })}
-                  aria-label={`Allow ${s.name}`} />
-                Allowed
-              </label>
+              <Switch label="Allowed" checked={s.allowed} disabled={assign.isPending} onChange={(v) => assign.mutate({ key: s.key, allowed: v })} />
             ) : <Badge value={s.allowed ? 'active' : 'disabled'} label={s.allowed ? 'Allowed' : 'No'} />}
           </li>
         ))}
@@ -154,8 +153,8 @@ const BillingPanel = ({ account }: { account: ManagedAccount }) => {
 
           {account.canManage && !a.isUnlimited && (
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="space-y-3 rounded-2xl border border-white/10 p-4">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-400">Add credit</p>
+              <div className="space-y-3 rounded-card border border-line p-4">
+                <p className="text-sm font-medium text-muted">Add credit</p>
                 <Field label="Amount (₹)"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="500" /></Field>
                 {can(me, 'wallet.mint') && (
                   <Field label="Payment reference (top-up)" hint="Bank/gateway reference for funds received">
@@ -168,14 +167,15 @@ const BillingPanel = ({ account }: { account: ManagedAccount }) => {
                 </div>
               </div>
               {can(me, 'billing.customers') && (
-                <div className="space-y-3 rounded-2xl border border-white/10 p-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-400">Billing settings</p>
+                <div className="space-y-3 rounded-card border border-line p-4">
+                  <p className="text-sm font-medium text-muted">Billing settings</p>
                   <Field label="Billing mode">
-                    <Select value={mode} onChange={(e) => setMode(e.target.value as BillingMode | '')}>
-                      <option value="">Keep {a.mode}</option>
-                      <option value="prepaid">Prepaid (deduct before use)</option>
-                      <option value="postpaid">Postpaid (invoice each cycle)</option>
-                    </Select>
+                    <Dropdown<BillingMode | ''> label="Billing mode" value={mode} onChange={setMode}
+                      options={[
+                        { value: '', label: `Keep ${a.mode}` },
+                        { value: 'prepaid', label: 'Prepaid', description: 'Deduct before use' },
+                        { value: 'postpaid', label: 'Postpaid', description: 'Invoice each cycle' },
+                      ]} />
                   </Field>
                   <Field label="Postpaid credit limit (₹)"><Input inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder={a.creditLimit !== null ? String(a.creditLimit / MICROS) : 'no limit'} /></Field>
                   <div className="flex flex-wrap gap-2">
@@ -197,23 +197,30 @@ export const CustomerDetailPage = () => {
   const { data: me } = useAccount();
   const q = useQuery({ queryKey: ['manage', 'user', id], queryFn: () => manageApi.getUser(id), enabled: !!id });
   const account = q.data;
+  const [funding, setFunding] = useState(false);
 
   return (
-    <DashboardPage title={account?.name ?? 'Account'} icon={<UserCog size={20} />}
-      headerActions={<Link to={`${dashboardPrefix(me?.role)}/customers`} className="inline-flex items-center gap-2 text-xs font-bold text-slate-300 hover:text-white"><ArrowLeft className="h-4 w-4" aria-hidden /> All accounts</Link>}>
+    <div>
+      <PageHeader title={account?.name ?? 'Account'} description={account ? `@${account.username} · ${account.email}` : 'Account details'} icon={<UserCog className="h-5 w-5" aria-hidden />}
+        breadcrumbs={[{ label: 'Accounts', to: `${dashboardPrefix(me?.role)}/customers` }, { label: account?.name ?? 'Account' }]}
+        actions={<>
+          {account && !account.isProtected && (can(me, "wallet.transfer") || can(me, "wallet.mint")) && <Button size="sm" onClick={() => setFunding(true)}><Wallet className="h-4 w-4" aria-hidden />Top up wallet</Button>}
+          <Link to={`${dashboardPrefix(me?.role)}/customers`} className={buttonClass("secondary", "sm")}><ArrowLeft className="h-4 w-4" aria-hidden /> All accounts</Link>
+        </>} />
+      {account && funding && <WalletTopUpModal open account={{ id: account.id, name: account.name, username: account.username }} onClose={() => setFunding(false)} />}
       <SEO title="Account details" description="Manage an account" />
       <QueryState isLoading={q.isLoading} error={q.error} onRetry={() => void q.refetch()}>
         {account && (
           <div className="grid gap-6 xl:grid-cols-2">
             <Panel title="Profile">
               <dl className="grid grid-cols-[auto,1fr] gap-x-6 gap-y-2 text-sm">
-                <dt className="text-slate-500">Username</dt><dd>@{account.username}</dd>
-                <dt className="text-slate-500">Email</dt><dd className="break-all">{account.email}</dd>
-                <dt className="text-slate-500">Role</dt><dd>{ROLE_LABELS[account.role]}</dd>
-                <dt className="text-slate-500">Status</dt><dd><Badge value={account.status} />{account.suspendedReason && <span className="ml-2 text-xs text-slate-400">{account.suspendedReason}</span>}</dd>
-                <dt className="text-slate-500">Provider</dt><dd>{account.parent ? `${account.parent.name} (@${account.parent.username})` : 'Platform'}</dd>
-                {account.role === 'reseller' && <><dt className="text-slate-500">Customers</dt><dd>{account.customerCount}</dd></>}
-                {account.resellerCode && <><dt className="text-slate-500">Signup code</dt><dd className="font-mono">{account.resellerCode}</dd></>}
+                <dt className="text-muted">Username</dt><dd>@{account.username}</dd>
+                <dt className="text-muted">Email</dt><dd className="break-all">{account.email}</dd>
+                <dt className="text-muted">Role</dt><dd>{ROLE_LABELS[account.role]}</dd>
+                <dt className="text-muted">Status</dt><dd><Badge value={account.status} />{account.suspendedReason && <span className="ml-2 text-xs text-muted">{account.suspendedReason}</span>}</dd>
+                <dt className="text-muted">Provider</dt><dd>{account.parent ? `${account.parent.name} (@${account.parent.username})` : 'Platform'}</dd>
+                {account.role === 'reseller' && <><dt className="text-muted">Customers</dt><dd>{account.customerCount}</dd></>}
+                {account.resellerCode && <><dt className="text-muted">Signup code</dt><dd className="font-mono">{account.resellerCode}</dd></>}
               </dl>
             </Panel>
             <Panel title="Account status & role"><StatusActions account={account} /></Panel>
@@ -222,6 +229,6 @@ export const CustomerDetailPage = () => {
           </div>
         )}
       </QueryState>
-    </DashboardPage>
+    </div>
   );
 };

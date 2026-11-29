@@ -1,15 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Users, UserPlus } from 'lucide-react';
-import { DashboardPage } from '../../components/dashboard/DashboardPage.js';
+import { Users, UserPlus, Wallet } from "lucide-react";
+import { WalletTopUpModal } from "../billing/WalletTopUpModal.js";
 import { SEO } from '../../components/common/SEO.js';
 import { manageApi, type CreateUserBody } from '../../services/api/platform.api.js';
 import { useDebounce } from '../../hooks/useDebounce.js';
 import { toast } from '../../utils/toast.js';
 import type { Role } from '../../types/platform.js';
 import { useAccount, can, isStaffRole, ROLE_LABELS, dashboardPrefix } from '../platform/useAccount.js';
-import { Badge, Button, Field, Input, Pager, Panel, QueryState, Select } from '../platform/ui.js';
+import { Badge, Button, DataTable, Field, Input, Dropdown, PageHeader, Pager, Panel, QueryState, SearchInput } from '../../components/ui/index.js';
 import { errorMessage, formatDate } from '../platform/format.js';
 
 const CreateAccountForm = ({ onDone, canCreateReseller }: { onDone: () => void; canCreateReseller: boolean }) => {
@@ -35,10 +35,8 @@ const CreateAccountForm = ({ onDone, canCreateReseller }: { onDone: () => void; 
       <Field label="Initial password" hint="8+ characters with a letter and a number. Share it securely."><Input required type="password" minLength={8} value={form.password} onChange={set('password')} autoComplete="new-password" /></Field>
       {canCreateReseller && (
         <Field label="Account type">
-          <Select value={form.role} onChange={set('role')}>
-            <option value="user">Customer</option>
-            <option value="reseller">Reseller</option>
-          </Select>
+          <Dropdown<'user' | 'reseller'> label="Account type" value={form.role} onChange={(v) => setForm((f) => ({ ...f, role: v }))}
+            options={[{ value: 'user', label: 'Customer' }, { value: 'reseller', label: 'Reseller' }]} />
         </Field>
       )}
       <div className="flex items-end gap-2 sm:col-span-2">
@@ -55,6 +53,8 @@ export const CustomersPage = () => {
   const [role, setRole] = useState<Role | ''>('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [funding, setFunding] = useState<{ id: string; name: string; username: string } | null>(null);
+  const canFund = can(me, 'wallet.transfer') || can(me, 'wallet.mint');
   const search = useDebounce(q, 300);
   const staff = isStaffRole(me?.role);
 
@@ -67,12 +67,13 @@ export const CustomersPage = () => {
   const title = staff ? 'Accounts' : 'Customers';
 
   return (
-    <DashboardPage
-      title={title}
-      icon={<Users size={20} />}
-      subtitle={staff ? 'Every account on the platform.' : 'Accounts you provide services to.'}
-      headerActions={can(me, 'users.create') && !creating ? <Button onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" aria-hidden /> New account</Button> : undefined}
-    >
+    <div>
+      <PageHeader
+        title={title}
+        icon={<Users className="h-5 w-5" aria-hidden />}
+        description={staff ? 'Every account on the platform.' : 'Accounts you provide services to.'}
+        actions={can(me, 'users.create') && !creating ? <Button onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" aria-hidden /> New account</Button> : null}
+      />
       <SEO title={title} description="Manage accounts" />
       <div className="space-y-6">
         {creating && (
@@ -82,39 +83,41 @@ export const CustomersPage = () => {
         )}
         <Panel>
           <div className="mb-4 flex flex-wrap gap-3">
-            <Input aria-label="Search accounts" placeholder="Search name, email or username" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="max-w-xs" />
+            <SearchInput label="Search accounts" placeholder="Search name, email or username" value={q} onChange={(v) => { setQ(v); setPage(1); }} className="max-w-xs" />
             {staff && (
-              <Select aria-label="Filter by role" value={role} onChange={(e) => { setRole(e.target.value as Role | ''); setPage(1); }} className="max-w-[180px]">
-                <option value="">All roles</option>
-                {(Object.keys(ROLE_LABELS) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-              </Select>
+              <Dropdown<Role | ''> label="Filter by role" className="w-44" value={role} onChange={(v) => { setRole(v); setPage(1); }}
+                options={[{ value: '', label: 'All roles' }, ...(Object.keys(ROLE_LABELS) as Role[]).map((r) => ({ value: r, label: ROLE_LABELS[r] }))]} />
             )}
           </div>
           <QueryState isLoading={list.isLoading} error={list.error} isEmpty={!list.data?.items.length} emptyText={search ? 'No matching accounts' : 'No accounts yet'} onRetry={() => void list.refetch()}>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead className="text-xs uppercase tracking-wide text-slate-500">
-                  <tr><th className="py-2">Account</th><th>Role</th><th>Status</th><th>Joined</th></tr>
+            <DataTable>
+                <thead>
+                  <tr><th>Account</th><th>Role</th><th>Status</th><th>Joined</th>{canFund && <th className="text-right">Wallet</th>}</tr>
                 </thead>
-                <tbody className="divide-y divide-white/5">
+                <tbody>
                   {list.data?.items.map((u) => (
-                    <tr key={u.id} className="hover:bg-white/[0.02]">
-                      <td className="py-3">
-                        <Link to={`${prefix}/customers/${u.id}`} className="font-semibold text-white hover:text-sky-300">{u.name}</Link>
-                        <p className="text-xs text-slate-500">@{u.username} · {u.email}</p>
+                    <tr key={u.id} className="hover:bg-surface-2">
+                      <td>
+                        <Link to={`${prefix}/customers/${u.id}`} className="font-semibold text-ink hover:text-primary">{u.name}</Link>
+                        <p className="text-xs text-muted">@{u.username} · {u.email}</p>
                       </td>
                       <td>{ROLE_LABELS[u.role]}{u.isProtected && ' · protected'}</td>
                       <td><Badge value={u.status} /></td>
-                      <td className="text-slate-400">{formatDate(u.createdAt)}</td>
+                      <td className="text-muted">{formatDate(u.createdAt)}</td>
+                      {canFund && (
+                        <td className="text-right">
+                          {!u.isProtected && <Button size="sm" variant="secondary" onClick={() => setFunding({ id: u.id, name: u.name, username: u.username })}><Wallet className="h-4 w-4" aria-hidden />Top up</Button>}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
             <Pager page={page} totalPages={list.data?.pagination.totalPages ?? 1} onChange={setPage} />
           </QueryState>
         </Panel>
       </div>
-    </DashboardPage>
+      {funding && <WalletTopUpModal open account={funding} onClose={() => setFunding(null)} />}
+    </div>
   );
 };

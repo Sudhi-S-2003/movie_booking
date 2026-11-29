@@ -12,13 +12,7 @@ interface SidebarItemProps {
   pillId?: string;
 }
 
-export const SidebarItem: React.FC<SidebarItemProps> = ({
-  icon: Icon,
-  label,
-  to,
-  colorClass = 'text-accent-blue',
-  pillId = 'sidebar-active-pill',
-}) => {
+export const SidebarItem: React.FC<SidebarItemProps> = ({ icon: Icon, label, to, pillId = 'sidebar-active-pill' }) => {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -31,7 +25,7 @@ export const SidebarItem: React.FC<SidebarItemProps> = ({
 
   useEffect(() => {
     if (!contextMenu) return;
-    
+
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeContextMenu();
@@ -65,43 +59,37 @@ export const SidebarItem: React.FC<SidebarItemProps> = ({
         to={to}
         onContextMenu={handleContextMenu}
         className={({ isActive }) =>
-          `w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            isActive
-              ? "bg-white/10 text-white"
-              : "text-slate-400 hover:bg-white/5 hover:text-white"
+          `group relative flex w-full items-center gap-3 rounded-ui px-3 py-2 text-sm transition-colors ${
+            isActive ? 'bg-primary/12 font-medium text-ink' : 'text-muted hover:bg-ink/5 hover:text-ink'
           }`
         }
       >
         {({ isActive }) => (
           <>
-            <Icon size={18} aria-hidden className={`shrink-0 ${isActive ? colorClass : ""}`} />
-            <span className="truncate text-[13px] font-medium">{label}</span>
-            {isActive && (
-              <motion.div
-                layoutId={pillId}
-                className="ml-auto w-1 h-4 rounded-full bg-sky-400"
-              />
-            )}
+            <Icon size={18} aria-hidden className={`shrink-0 ${isActive ? 'text-primary' : ''}`} />
+            <span className="truncate">{label}</span>
+            {isActive && <motion.div layoutId={pillId} className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-primary" />}
           </>
         )}
       </NavLink>
-      
-      {contextMenu && createPortal(
-        <div
-          ref={menuRef}
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          className="fixed z-[100] w-48 bg-[#111114] border border-white/10 rounded-xl shadow-2xl py-1 overflow-hidden"
-        >
-          <button
-            onClick={handleOpenNewTab}
-            className="w-full px-4 py-2 text-left flex items-center gap-2 text-sm text-gray-300 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ top: contextMenu.y, left: contextMenu.x }}
+            className="fixed z-[100] w-48 bg-surface border border-line rounded-ui shadow-2xl py-1 overflow-hidden"
           >
-            <ExternalLink size={14} />
-            Open in new tab
-          </button>
-        </div>,
-        document.body
-      )}
+            <button
+              onClick={handleOpenNewTab}
+              className="w-full px-4 py-2 text-left flex items-center gap-2 text-sm text-ink/80 hover:text-ink hover:bg-ink/5 transition-colors cursor-pointer"
+            >
+              <ExternalLink size={14} />
+              Open in new tab
+            </button>
+          </div>,
+          document.body,
+        )}
     </>
   );
 };

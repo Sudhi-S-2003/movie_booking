@@ -31,7 +31,7 @@ export const useBrowserNotification = () => {
         body,
         icon: payload.icon || '/logo.png',
         image: payload.image,
-        badge: payload.badge,
+        badge: payload.badge || '/badge.svg',
         tag,
       } as any);
 

@@ -1,6 +1,0 @@
-const ChatBotPage = () => {
-
-    
-
-}
-export { ChatBotPage };

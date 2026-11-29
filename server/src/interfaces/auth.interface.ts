@@ -9,7 +9,7 @@ import type { IUser } from './models.interface.js';
  * (`.save()`, virtuals, etc.) without casting. Adding `_id` explicitly keeps
  * TypeScript happy since HydratedDocument's `_id` is `unknown` by default.
  */
-import type { ApiKeyCategory } from '../models/apiKey.model.js';
+import type { ApiKeyCategory } from '../modules/apiKeys/apiKey.model.js';
 
 export type AuthUser = HydratedDocument<IUser>;
 
@@ -32,8 +32,12 @@ export type AuthUser = HydratedDocument<IUser>;
  * on the request so guest-facing controllers can access it without casting.
  */
 export interface ExternalUserIdentity {
-  name:   string;
-  email?: string;
+  /** Display name (falls back to "Guest" when the conversation has none). */
+  name:    string;
+  email?:  string;
+  /** Stable guest key (conversation.externalUser.guestId) — use for ownership / cursors. */
+  guestId: string;
+  conversationId: string;
 }
 
 declare global {
