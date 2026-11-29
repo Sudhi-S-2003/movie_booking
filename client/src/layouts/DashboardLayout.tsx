@@ -5,38 +5,43 @@ import { useLocation } from 'react-router-dom';
 /**
  * Pages that manage their own internal scrolling (chat threads, support
  * tickets). They get a viewport-bounded content area so their message list
- * scrolls inside the page instead of the whole page growing and scrolling.
+ * scrolls inside the page instead of the whole page growing.
  */
-const FILL_VIEWPORT = /\/(chat|issues|support)(\/|$)/;
+// Only the messenger and help-desk screens themselves (list + thread), not
+// their sub-pages like /chat/:id/members, which scroll normally.
+const FILL_VIEWPORT = /\/(chat|issues|support)(\/[^/]+)?\/?$/;
 
 interface DashboardLayoutProps {
   sidebar: React.ReactNode;
+  /** Right-aligned header content (balance, notifications, help…). */
+  headerActions?: React.ReactNode;
+  /** Shown in the header below LG, where the sidebar is hidden. */
+  mobileBrand?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /**
- * Responsive dashboard shell.
- *
- *   • LG+ (≥ 1024 px): permanent sidebar + main content side-by-side.
- *   • Below LG:         sidebar hides; a hamburger button in the top-left
- *                       opens it as an overlay drawer. Click-outside or
- *                       Escape closes; route changes also close (handled by
- *                       each layout by calling close() on navigation — or
- *                       via the `location` effect below).
+ * Responsive application shell.
+ *   • LG+ (≥ 1024px): fixed sidebar beside a sticky header and the page.
+ *   • Below LG: the sidebar becomes a drawer opened from the header's menu
+ *     button; Escape, the backdrop, navigation or resizing up close it.
  */
-export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ sidebar, children }) => {
-  const fillViewport = FILL_VIEWPORT.test(useLocation().pathname);
+export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ sidebar, headerActions, mobileBrand, children }) => {
+  const { pathname } = useLocation();
+  const fillViewport = FILL_VIEWPORT.test(pathname);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Escape to close.
+  useEffect(() => { setDrawerOpen(false); }, [pathname]);
+
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false); };
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
   }, [drawerOpen]);
 
-  // Close on resize up to LG (desktop sidebar takes over).
   useEffect(() => {
     const mql = window.matchMedia('(min-width: 1024px)');
     const onChange = (e: MediaQueryListEvent) => { if (e.matches) setDrawerOpen(false); };
@@ -44,75 +49,64 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ sidebar, child
     return () => mql.removeEventListener('change', onChange);
   }, []);
 
-  // Lock body scroll while the drawer is open on small screens.
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [drawerOpen]);
-
   return (
-    <div className="h-[100dvh] bg-[#050505] text-white flex overflow-hidden">
-      {/* ── Desktop sidebar (LG+) ────────────────────────────────────── */}
-      <aside className="hidden lg:flex w-60 shrink-0 border-r border-white/5 py-6 px-4 flex-col gap-1 relative bg-gradient-to-b from-[#0a0a0a] to-[#080808] z-20 shadow-2xl overflow-y-auto custom-scrollbar">
+    <div className="flex h-[100dvh] overflow-hidden bg-background text-ink">
+      {/* Desktop sidebar */}
+      <aside className="custom-scrollbar hidden w-64 shrink-0 flex-col overflow-y-auto border-r border-line bg-header px-3 py-5 lg:flex">
         {sidebar}
       </aside>
 
-      {/* ── Mobile drawer (below LG) ─────────────────────────────────── */}
+      {/* Mobile drawer */}
       {drawerOpen && (
         <>
-          <div
-            className="lg:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-40"
-            onClick={() => setDrawerOpen(false)}
-          />
+          <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden" onClick={() => setDrawerOpen(false)} aria-hidden />
           <aside
-            className="lg:hidden fixed inset-y-0 left-0 w-[min(82vw,300px)] border-r border-white/5 py-6 px-4 flex flex-col gap-1 bg-gradient-to-b from-[#0a0a0a] to-[#080808] z-50 shadow-2xl overflow-y-auto custom-scrollbar"
-            style={{ paddingTop: 'calc(env(safe-area-inset-top) + 1.5rem)' }}
+            className="custom-scrollbar fixed inset-y-0 left-0 z-50 flex w-[min(84vw,300px)] flex-col overflow-y-auto border-r border-line bg-header px-3 py-5 shadow-2xl lg:hidden"
+            style={{ paddingTop: 'calc(env(safe-area-inset-top) + 1.25rem)' }}
             role="dialog"
+            aria-modal="true"
             aria-label="Navigation menu"
           >
             <button
+              type="button"
               onClick={() => setDrawerOpen(false)}
-              className="absolute top-3 right-3 w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white/60"
+              className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-ui text-muted hover:bg-ink/10 hover:text-ink"
               aria-label="Close menu"
             >
-              <X size={16} />
+              <X size={18} />
             </button>
-            {/* Close on any nav click — sidebar content typically contains <Link>s */}
-            <div onClick={(e) => {
-              const el = e.target as HTMLElement;
-              if (el.closest('a') || el.closest('button[data-nav]')) setDrawerOpen(false);
-            }}>
-              {sidebar}
-            </div>
+            {sidebar}
           </aside>
         </>
       )}
 
-      {/* ── Main content ─────────────────────────────────────────────── */}
-      <main className="flex-1 min-w-0 overflow-y-auto relative z-10 custom-scrollbar">
-        {/* Hamburger (below LG only) */}
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="lg:hidden fixed top-3 left-3 z-30 w-10 h-10 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-all backdrop-blur-sm"
-          aria-label="Open menu"
-          style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header */}
+        <header
+          className="z-30 flex h-16 shrink-0 items-center gap-3 border-b border-line bg-header/85 px-4 backdrop-blur-md sm:px-6"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}
         >
-          <Menu size={18} />
-        </button>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="-ml-1 flex h-10 w-10 items-center justify-center rounded-ui text-muted hover:bg-ink/10 hover:text-ink lg:hidden"
+            aria-label="Open menu"
+          >
+            <Menu size={20} />
+          </button>
+          <div className="min-w-0 flex-1 lg:hidden">{mobileBrand}</div>
+          <div className="ml-auto flex items-center gap-2">{headerActions}</div>
+        </header>
 
-        <div className={fillViewport
-          ? "p-3 sm:p-5 lg:p-6 w-full h-full min-h-0 relative flex flex-col overflow-hidden"
-          : "p-3 sm:p-5 lg:p-8 pb-16 sm:pb-20 lg:pb-24 w-full min-h-full relative flex flex-col"}>
-          {children}
-        </div>
-
-        {/* Ambient background blobs — cheap to render, skipped on tiny screens */}
-        <div className="hidden md:block fixed top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] bg-accent-blue/5 blur-[160px] rounded-full -z-10 pointer-events-none animate-pulse" />
-        <div className="hidden md:block fixed bottom-0 right-0 w-[600px] h-[600px] bg-accent-pink/5 blur-[160px] rounded-full -z-10 pointer-events-none animate-pulse delay-1000" />
-      </main>
+        {/* Page */}
+        <main className="custom-scrollbar relative min-h-0 flex-1 overflow-y-auto">
+          <div className={fillViewport
+            ? 'flex h-full min-h-0 w-full flex-col overflow-hidden'
+            : 'mx-auto flex min-h-full w-full max-w-[1400px] flex-col px-4 pb-16 pt-6 sm:px-6 sm:pt-8 lg:px-10'}>
+            {children}
+          </div>
+        </main>
+      </div>
     </div>
   );
 };

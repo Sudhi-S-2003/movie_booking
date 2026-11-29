@@ -5,7 +5,7 @@ import { Errors } from '../../core/http/errors.js';
 import { User } from '../../models/user.model.js';
 import { canViewUser } from '../access/access.service.js';
 import { audit } from '../audit/audit.service.js';
-import { listServicesFor, setEnabled, setConfig, assignService, getCatalog } from './entitlement.service.js';
+import { listServicesFor, setEnabled, setConfig, assignService, getCatalog, resolveAccess } from './entitlement.service.js';
 import { updateService } from '../billing/pricingAdmin.service.js';
 import { quotePrice } from '../billing/pricing.service.js';
 import { toggleServiceSchema, serviceConfigSchema, assignServiceSchema, updateServiceSchema } from '../billing/billing.schemas.js';
@@ -62,14 +62,26 @@ export const patchService = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/services/public — public price list (no auth). Shows active and
- * beta services at the platform base price; resellers set their own prices
- * for their customers, which signed-in users see on their Services page.
+ * GET /api/services/public — public price list for the portal in X-Reseller.
+ * Shows only services that reseller offers, at the price its customers pay
+ * (base + any platform markup for the reseller + the reseller's markup).
  */
-export const publicCatalog = asyncHandler(async (_req, res) => {
-  const services = [...(await getCatalog()).values()]
-    .filter((s) => s.status !== 'disabled')
-    .map((s) => ({ key: s.key, name: s.name, description: s.description, category: s.category, status: s.status, unitLabel: s.unitLabel, basePrice: s.basePrice, selfServe: s.selfServe }));
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  ok(res, services);
+export const publicCatalog = asyncHandler(async (req, res) => {
+  const tenantId = req.tenant?.id;
+  const reseller = tenantId ? await User.findById(tenantId) : null;
+  const catalog = [...(await getCatalog()).values()].filter((s) => s.status !== 'disabled');
+  // A representative customer of this reseller, used only to quote prices.
+  const sampleCustomer = reseller && {
+    _id: new mongoose.Types.ObjectId(), role: 'user' as const, status: 'active' as const, permissions: [], isProtected: false,
+    parentId: reseller._id, ancestors: [...(reseller.ancestors ?? []), reseller._id],
+  };
+  const rows = await Promise.all(catalog.map(async (s) => {
+    const offered = !reseller || reseller.role === 'super_admin' ? s.selfServe : (await resolveAccess(reseller, s.key)).allowed;
+    if (!offered) return null;
+    const unitPrice = sampleCustomer ? (await quotePrice(sampleCustomer as never, s.key)).unitPrice : s.basePrice;
+    return { key: s.key, name: s.name, description: s.description, category: s.category, status: s.status, unitLabel: s.unitLabel, unitPrice };
+  }));
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.setHeader('Vary', 'X-Reseller');
+  ok(res, rows.filter(Boolean));
 });

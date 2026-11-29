@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { SEO_CONFIG } from '../constants/seo.constants';
+import { SEO_CONFIG } from '../constants/seo.constants.js';
+import { useBrandName } from '../features/tenancy/useTenant.js';
 
 interface SEOProps {
   title?: string;
@@ -18,9 +19,11 @@ export function useDocumentHeader({
   ogType = 'website',
   canonical,
 }: SEOProps) {
+  const brand = useBrandName();
   useEffect(() => {
     // 1. Update Title
-    const baseTitle = title ? SEO_CONFIG.TITLE_TEMPLATE.replace('%s', title) : SEO_CONFIG.DEFAULT_TITLE;
+    // Title follows the portal's brand (reseller theme), e.g. "Billing · Acme".
+    const baseTitle = title ? `${title} · ${brand}` : brand;
     if (document.title !== baseTitle) {
       document.title = baseTitle;
     }
@@ -36,7 +39,7 @@ export function useDocumentHeader({
     updateMetaTag('og:title', baseTitle);
     updateMetaTag('og:type', ogType);
     updateMetaTag('og:image', ogImage || SEO_CONFIG.DEFAULT_OG_IMAGE);
-    updateMetaTag('og:site_name', SEO_CONFIG.SITE_NAME);
+    updateMetaTag('og:site_name', brand);
 
     // 5. Update Canonical URL
     updateLinkTag('canonical', canonical || window.location.href);
@@ -48,7 +51,7 @@ export function useDocumentHeader({
       // Optional: Restore previous title on unmount if needed
       // However, usually we want the next page to set its own title
     };
-  }, [title, description, keywords, ogImage, ogType, canonical]);
+  }, [title, description, keywords, ogImage, ogType, canonical, brand]);
 }
 
 function updateMetaTag(name: string, content: string) {

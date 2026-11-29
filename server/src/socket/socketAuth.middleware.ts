@@ -1,76 +1,100 @@
-import jwt from 'jsonwebtoken';
 import type { Socket } from 'socket.io';
-import { env } from '../env.js';
-import { User } from '../models/user.model.js';
-import { Conversation } from '../models/chat.model.js';
+import mongoose from 'mongoose';
+import { resolveCaller } from '../middleware/auth.middleware.js';
+import { isStaff } from '../modules/access/access.service.js';
+import { canSignInAt } from '../modules/tenancy/tenancy.service.js';
+import { resolveRequestTenant } from '../modules/tenancy/tenancy.middleware.js';
+import { Conversation } from '../modules/chat/models/chat.model.js';
 import { verifyConversationSignature } from '../utils/signature.util.js';
-import type { JwtPayload } from '../interfaces/auth.interface.js';
-
-import { Session } from '../models/session.model.js';
+import { verifiedGuestIssueIds } from '../modules/support/issueAccess.js';
+import type { NamespaceAccess, SocketData, SocketErrorCode } from './events.js';
 
 /**
- * Socket.io authentication middleware.
+ * Socket.io handshake authentication — the socket equivalent of
+ * `isAuthenticated` / `optionalAuthenticate` + `attachTenant`.
  *
- * Clients pass the JWT via `socket.handshake.auth.token`. On success the
- * socket is decorated with `socket.data.userId`, `socket.data.userName`, 
- * and `socket.data.sessionId` so downstream handlers never need to trust 
- * client-sent identities.
+ * Handshake `auth` fields (all optional):
+ *   token           — access JWT (same rules as HTTP: valid session, active user)
+ *   portal          — reseller portal code (X-Reseller equivalent)
+ *   signature, expiresAt, conversationId — signed chat link (guest)
+ *   guestIssues     — "issueId:token,..." guest support tickets
+ *
+ * A token that is present but invalid is always rejected (even on public
+ * namespaces) with `connect_error.data.code = 'UNAUTHORIZED'`, so the client
+ * knows to refresh it instead of silently running anonymous.
  */
-export const socketAuthMiddleware = async (
-  socket: Socket,
-  next: (err?: Error) => void,
-) => {
-  try {
-    const auth = socket.handshake.auth || {};
-    const token     = auth.token as string | undefined;
-    const signature = auth.signature as string | undefined;
-    const expiresAt = auth.expiresAt ? Number(auth.expiresAt) : undefined;
-    const convId    = auth.conversationId as string | undefined;
 
-    // 1. Try JWT Auth first
-    if (token) {
-      const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
-      
-      // Verify session exists and is valid
-      const session = await Session.findOne({
-        _id: decoded.sessionId,
-        userId: decoded.id,
-        isValid: true
-      });
+export const socketError = (code: SocketErrorCode, message: string) =>
+  Object.assign(new Error(message), { data: { code } });
 
-      if (!session) {
-        return next(new Error('Session expired or revoked. Please login again.'));
+const str = (v: unknown, max = 4096): string | undefined =>
+  typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;
+
+const anonymous = (): SocketData => ({ userId: null, userName: 'Guest', role: null, sessionId: null, isGuest: true });
+
+export const authenticateHandshake = (access: NamespaceAccess) =>
+  async (socket: Socket, next: (err?: Error) => void) => {
+    try {
+      const auth = (socket.handshake.auth ?? {}) as Record<string, unknown>;
+      const token = str(auth.token);
+      const data = anonymous();
+
+      // 1. Registered user
+      if (token) {
+        let result: Awaited<ReturnType<typeof resolveCaller>>;
+        try {
+          result = await resolveCaller(token);
+        } catch (err) {
+          const expired = (err as Error)?.name === 'TokenExpiredError';
+          return next(expired ? socketError('TOKEN_EXPIRED', 'Access token expired') : socketError('UNAUTHORIZED', 'Invalid token'));
+        }
+        if ('error' in result) return next(socketError('UNAUTHORIZED', result.error));
+        const tenant = await resolveRequestTenant(auth.portal);
+        if (tenant && !isStaff(result.user) && !canSignInAt(result.user, tenant)) {
+          return next(socketError('WRONG_PORTAL', 'This account belongs to another provider’s portal'));
+        }
+        socket.data = {
+          ...data,
+          userId:    String(result.user._id),
+          userName:  result.user.name,
+          role:      result.user.role,
+          sessionId: String(result.session._id),
+          isGuest:   false,
+          user:      result.user,
+        } satisfies SocketData;
+        return next();
       }
 
-      const user = await User.findById(decoded.id).select('_id name username role').lean();
-      if (!user) return next(new Error('User not found'));
+      if (access === 'user') return next(socketError('UNAUTHORIZED', 'Authentication required'));
 
-      socket.data.userId    = String(user._id);
-      socket.data.userName  = user.name;
-      socket.data.role      = user.role;
-      socket.data.sessionId = String(session._id);
-      socket.data.isGuest   = false;
-      return next();
+      // 2. Scoped guest credentials
+      if (access === 'guestable') {
+        const signature = str(auth.signature, 256);
+        const convId = str(auth.conversationId, 64);
+        const expiresAt = Number(auth.expiresAt);
+        if (signature && convId) {
+          if (!mongoose.isValidObjectId(convId)) return next(socketError('UNAUTHORIZED', 'Invalid or expired signature'));
+          const conversation = await Conversation.findById(convId).select('externalUser linkVersion').lean();
+          // The link version is part of the signature: revoked links fail here.
+          if (!verifyConversationSignature(convId, signature, expiresAt, conversation?.linkVersion ?? 0)) {
+            return next(socketError('UNAUTHORIZED', 'Invalid or expired signature'));
+          }
+          if (!conversation) return next(socketError('NOT_FOUND', 'Conversation not found'));
+          data.userName = conversation.externalUser?.name || 'Guest';
+          data.allowedConversationId = convId;
+        }
+        const guestIssueIds = verifiedGuestIssueIds(auth.guestIssues);
+        if (guestIssueIds.length) data.guestIssueIds = guestIssueIds;
+        if (!data.allowedConversationId && !data.guestIssueIds) {
+          return next(socketError('UNAUTHORIZED', 'Authentication required'));
+        }
+      }
+
+      // 3. Public namespaces continue anonymously.
+      socket.data = data;
+      next();
+    } catch (err) {
+      console.error('[socket auth] handshake failed:', err);
+      next(socketError('UNAUTHORIZED', 'Authentication failed'));
     }
-
-    // 2. Try Guest (Signature) Auth
-    if (signature && expiresAt && convId) {
-      const isValid = verifyConversationSignature(convId, signature, expiresAt);
-      if (!isValid) return next(new Error('Invalid or expired signature'));
-
-      const conversation = await Conversation.findById(convId).lean();
-      if (!conversation) return next(new Error('Conversation not found'));
-
-      // Guest identity
-      socket.data.userId               = null; // No registered user
-      socket.data.userName             = conversation.externalUser?.name || 'Guest';
-      socket.data.isGuest              = true;
-      socket.data.allowedConversationId = convId;
-      return next();
-    }
-
-    return next(new Error('Authentication required'));
-  } catch (e: any) {
-    next(new Error(`Socket Auth Error: ${e.message || 'Unknown'}`));
-  }
-};
+  };

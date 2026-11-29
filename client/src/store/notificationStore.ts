@@ -31,8 +31,8 @@ export const useNotificationStore = create<NotificationState>()(
         const newToast: Toast = {
           ...payload,
           id,
-          title: payload.title || 'System Notification',
-          message: payload.message || payload.body || 'New update available.',
+          title: payload.title || 'Notification',
+          message: payload.message || payload.body || '',
           createdAt: Date.now()
         };
 

@@ -178,6 +178,8 @@ export interface ISeatReservation {
   expiresAt: Date;
   transactionId?: string;
   price: number;
+  source?: 'online' | 'counter';
+  counter?: { customerName?: string; customerPhone?: string; paymentMethod?: 'cash' | 'card' | 'upi' | 'other'; note?: string };
 }
 
 export interface IWatchlist {

@@ -17,7 +17,7 @@ const useUserSidebarConfig = (): SidebarConfig => {
       title: isReseller ? 'RESELLER' : 'MY',
       accent: 'HUB',
       accentColor: 'text-accent-pink',
-      subtitle: isReseller ? 'Partner Console' : 'Customer Console',
+      subtitle: isReseller ? 'Reseller console' : 'My account',
       iconName: 'User',
       iconColor: 'text-accent-pink',
     },

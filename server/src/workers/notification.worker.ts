@@ -28,9 +28,9 @@ import {
   type BookingConfirmationJob,
   type SystemBroadcastJob,
 } from '../queues/notification.queue.js';
-import { createSystemMessage } from '../services/chat/systemMessage.service.js';
-import { UserFollow } from '../models/userFollow.model.js';
-import { HashtagFollow } from '../models/hashtagFollow.model.js';
+import { createSystemMessage } from '../modules/chat/services/systemMessage.service.js';
+import { UserFollow } from '../modules/social/models/userFollow.model.js';
+import { HashtagFollow } from '../modules/social/models/hashtagFollow.model.js';
 
 // ── Job Handlers ─────────────────────────────────────────────────────────────
 

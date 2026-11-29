@@ -17,8 +17,8 @@ const UserSchema = new Schema<IUser>(
     phoneNumber: { type: String, trim: true },
     role: { type: String, enum: Object.values(UserRole), default: UserRole.USER, index: true },
     status: { type: String, enum: Object.values(UserStatus), default: UserStatus.ACTIVE, index: true },
-    parentId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
-    ancestors: { type: [Schema.Types.ObjectId], default: [], index: true },
+    parentId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    ancestors: { type: [Schema.Types.ObjectId], default: [] },
     isProtected: { type: Boolean, default: false },
     permissions: { type: [String], default: [] },
     resellerCode: { type: String, trim: true, lowercase: true },
@@ -48,6 +48,8 @@ const UserSchema = new Schema<IUser>(
 
 UserSchema.index({ resellerCode: 1 }, { unique: true, partialFilterExpression: { resellerCode: { $type: 'string' } } });
 UserSchema.index({ parentId: 1, createdAt: -1 });
+// listUsers for resellers: { ancestors: actorId } sorted by createdAt desc (also serves ancestors-only lookups)
+UserSchema.index({ ancestors: 1, createdAt: -1 });
 
 // ─── Protected-account guards (data layer) ──────────────────────────────────
 // Service-level checks are the first line of defence; these hooks are the

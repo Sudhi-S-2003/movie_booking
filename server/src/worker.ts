@@ -11,7 +11,9 @@
 import { env } from './env.js';
 import mongoose from 'mongoose';
 import { startNotificationWorker, stopNotificationWorker } from './workers/notification.worker.js';
+import { startWebhookWorker, stopWebhookWorker } from './workers/webhook.worker.js';
 import { generateDueInvoices } from './modules/billing/invoice.service.js';
+import { startOutboxDispatcher, stopOutboxDispatcher } from './modules/webhooks/webhook.dispatcher.js';
 
 const main = async () => {
   console.log('🔧 Notification Worker starting...');
@@ -23,6 +25,9 @@ const main = async () => {
 
   // Start processing jobs
   startNotificationWorker();
+  startWebhookWorker();
+  // Webhook outbox: publish pending events / inline retries persisted in Mongo.
+  startOutboxDispatcher();
 
   // Postpaid billing: close due cycles hourly. Safe to overlap — each run
   // only invoices unbilled usage up to the cycle boundary.
@@ -41,7 +46,9 @@ const main = async () => {
   const shutdown = async (signal: string) => {
     console.log(`\n🔄 ${signal} received — shutting down worker...`);
     clearInterval(billingTimer);
+    stopOutboxDispatcher();
     await stopNotificationWorker();
+    await stopWebhookWorker();
     await mongoose.disconnect();
     console.log('👋 Worker stopped');
     process.exit(0);

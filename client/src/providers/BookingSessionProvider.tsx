@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useRef, useCallback, useState } f
 import { useLocation } from 'react-router-dom';
 import { useBookingStore } from '../store/bookingStore.js';
 import { useAuthStore } from '../store/authStore.js';
-import { bookingSocket } from '../services/socket/index.js';
 import { bookingsApi } from '../services/api/index.js';
 import { env } from '../config/env.js';
 
@@ -36,10 +35,7 @@ export const BookingSessionProvider = ({ children }: { children: React.ReactNode
     const { selectedSeats, currentShowtimeId } = useBookingStore.getState();
     if (!currentShowtimeId || selectedSeats.length === 0) return;
 
-    selectedSeats.forEach(seat => {
-      bookingSocket.emitRelease(currentShowtimeId, seat.id);
-    });
-
+    // The server broadcasts seat_released after the REST unlock below.
     const token = useAuthStore.getState().token;
     if (token) {
       try {

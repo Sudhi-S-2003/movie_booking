@@ -1,5 +1,5 @@
 import type { Response } from 'express';
-import ApiError from '../../services/error/ApiError.js';
+import ApiError from '../../core/http/ApiError.js';
 import { chargeUsage, type ChargeRequest, type ChargeResult } from './charge.service.js';
 import { BillingAccount } from './billing.models.js';
 

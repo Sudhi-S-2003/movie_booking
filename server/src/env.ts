@@ -20,6 +20,12 @@ const optional = <T extends z.ZodType>(schema: T) => z.preprocess(clean, schema.
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+    /** Deployment stage. `staging` enables the one-time database reset + reseed on start. */
+    RUNNING_ENV: z.enum(['development', 'staging', 'production']).default('staging'),
+    /** Change to run the staging reset again (each id runs once per database). */
+    STAGING_RESET_ID: z.string().min(1).default('v1'),
+    /** Password for seeded demo accounts. */
+    SEED_USER_PASSWORD: z.string().min(8).default('Demo@12345'),
     PORT: z.coerce.number().int().positive().default(5000),
     MONGODB_URI: z.string().min(1).default('mongodb://localhost:27017/saas-platform'),
     /** Signs access JWTs. Must be >= 32 chars in production. */
@@ -44,6 +50,19 @@ const envSchema = z
     SUPER_ADMIN_PASSWORD: optional(z.string().min(12, 'must be at least 12 characters')),
     SUPER_ADMIN_NAME: z.string().default('Platform Owner'),
     TELINFY_WEBHOOK_SECRET: optional(z.string()),
+    /** Hard cap on members per group conversation (per-group caps may only lower it). */
+    CHAT_MAX_GROUP_MEMBERS: z.coerce.number().int().min(2).default(5000),
+    /** Outgoing webhooks: disable an endpoint after this many consecutive failed deliveries. */
+    WEBHOOK_MAX_CONSECUTIVE_FAILURES: z.coerce.number().int().min(1).default(15),
+    /**
+     * Dedicated key (>= 32 chars) for encrypting outgoing-webhook signing
+     * secrets at rest. Required in production; a fixed dev-only default is
+     * used elsewhere. Rotation: move the old value to
+     * WEBHOOK_SECRET_KEY_PREVIOUS and set a new one; endpoints still holding
+     * old-key secrets keep working until their secret is rotated.
+     */
+    WEBHOOK_SECRET_KEY: optional(z.string()),
+    WEBHOOK_SECRET_KEY_PREVIOUS: optional(z.string()),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === 'production') {
@@ -52,6 +71,9 @@ const envSchema = z
       }
       if (v.SIGNING_SECRET !== undefined && v.SIGNING_SECRET.length < 32) {
         ctx.addIssue({ code: 'custom', path: ['SIGNING_SECRET'], message: 'must be >= 32 chars' });
+      }
+      if (v.WEBHOOK_SECRET_KEY === undefined || v.WEBHOOK_SECRET_KEY.length < 32) {
+        ctx.addIssue({ code: 'custom', path: ['WEBHOOK_SECRET_KEY'], message: 'must be set to >= 32 random chars in production' });
       }
     }
   });

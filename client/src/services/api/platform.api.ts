@@ -91,3 +91,35 @@ export const billingApi = {
   resellerReport: () => unwrap(http.get<Data<ResellerEarnings>>('/billing/reports/reseller')),
   runCycles: () => unwrap(http.post<Data<{ checked: number; issued: number }>>('/billing/cycles/run', {})),
 };
+
+// ─── Sign in with the platform (OAuth apps + consent) ──────────────────────
+
+export interface OAuthAppRecord {
+  id: string;
+  name: string;
+  clientId: string;
+  redirectUris: string[];
+  logoUrl: string | null;
+  revoked: boolean;
+  createdAt: string;
+}
+
+export interface ConsentInfo {
+  appName: string;
+  publisher: string;
+  logoUrl: string | null;
+  scopes: string[];
+  redirectHost: string;
+}
+
+export const oauthApi = {
+  apps: () => unwrap(http.get<Data<OAuthAppRecord[]>>('/oauth/clients')),
+  createApp: (body: { name: string; redirectUris: string[] }) =>
+    unwrap(http.post<Data<{ client: OAuthAppRecord; clientSecret: string }>>('/oauth/clients', body)),
+  updateApp: (id: string, body: { name?: string; redirectUris?: string[] }) =>
+    unwrap(http.patch<Data<OAuthAppRecord>>(`/oauth/clients/${id}`, body)),
+  rotateSecret: (id: string) => unwrap(http.post<Data<{ clientSecret: string }>>(`/oauth/clients/${id}/rotate-secret`, {})),
+  revokeApp: (id: string) => unwrap(http.delete<Data<unknown>>(`/oauth/clients/${id}`)),
+  describe: (params: Record<string, string>) => unwrap(http.get<Data<ConsentInfo>>('/oauth/authorize', { params })),
+  approve: (params: Record<string, string>) => unwrap(http.post<Data<{ redirectTo: string }>>('/oauth/authorize', params)),
+};

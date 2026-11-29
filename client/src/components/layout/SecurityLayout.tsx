@@ -1,69 +1,44 @@
 import React from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Shield, Fingerprint, Activity } from 'lucide-react';
+import { Shield, Fingerprint, Activity, ShieldCheck } from 'lucide-react';
 import { SEO } from '../common/SEO.js';
+import { PageHeader } from '../ui/index.js';
+import { cn } from '../../utils/cn.js';
 
-export const SecurityLayout: React.FC = () => {
-  // Helper to determine active tab class names
-  const getTabClass = (isActive: boolean) => {
-    const base = "flex items-center justify-center gap-2.5 px-6 py-3 rounded-full border text-xs font-bold uppercase tracking-wide transition-all duration-300 flex-1 sm:flex-none ";
-    if (isActive) {
-      return base + "bg-gradient-to-r from-accent-purple/20 to-accent-blue/20 border-accent-purple/40 text-white shadow-[0_0_20px_rgba(168,85,247,0.15)] scale-[1.02]";
-    }
-    return base + "bg-white/[0.01] border-white/5 text-gray-500 hover:border-white/10 hover:text-gray-300 hover:scale-[1.01]";
-  };
+const TABS = [
+  { to: '2fa', label: 'Two-step verification', icon: Shield },
+  { to: 'pass-key', label: 'Passkeys', icon: Fingerprint },
+  { to: 'sessions', label: 'Signed-in devices', icon: Activity },
+];
 
-  return (
-    <div className="space-y-8 w-full max-w-full py-2">
-      <SEO 
-        title="Dashboard Security Settings" 
-        description="Configure two-factor authentication and register biometric passkeys." 
-      />
-
-      <div className="flex flex-col gap-8 w-full">
-        {/* Sleek Header & Glowing Tabs at the top */}
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 border-b border-white/5 pb-6">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight uppercase">Account Protection</h1>
-            <p className="text-xs text-gray-500 mt-1">Strengthen your dashboard and credentials with enterprise MFA and passkeys.</p>
-          </div>
-
-          {/* TOP TAB NAV PILLS */}
-          <div className="flex items-center gap-3 bg-[#141416]/40 p-1.5 rounded-full border border-white/5 w-full sm:w-auto self-stretch sm:self-auto">
-            <NavLink 
-              to="2fa" 
-              className={({ isActive }) => getTabClass(isActive)}
-            >
-              <Shield size={14} className="text-accent-purple" />
-              <span>Two-Factor</span>
-            </NavLink>
-
-            <NavLink 
-              to="pass-key" 
-              className={({ isActive }) => getTabClass(isActive)}
-            >
-              <Fingerprint size={14} className="text-accent-blue" />
-              <span>Passkeys</span>
-            </NavLink>
-
-            <NavLink 
-              to="sessions" 
-              className={({ isActive }) => getTabClass(isActive)}
-            >
-              <Activity size={14} className="text-accent-pink" />
-              <span>Sessions</span>
-            </NavLink>
-          </div>
-        </div>
-
-        {/* FULL WIDTH RESPONSIVE PAGES VIEWPORT */}
-        <div className="w-full">
-          <div className="bg-white/[0.01] border border-white/5 p-6 sm:p-10 md:p-12 rounded-[32px] sm:rounded-[48px] backdrop-blur-md shadow-2xl w-full">
-            <Outlet />
-          </div>
-        </div>
-      </div>
+/** Security area: page header, underline tabs, and the active tab's page. */
+export const SecurityLayout: React.FC = () => (
+  <div className="w-full">
+    <SEO title="Security" description="Two-step verification, passkeys and signed-in devices." />
+    <PageHeader
+      icon={<ShieldCheck className="h-5 w-5" />}
+      title="Security"
+      description="Protect your account with two-step verification and passkeys, and review where you're signed in."
+    />
+    <nav aria-label="Security settings" className="no-scrollbar mb-6 flex gap-1 overflow-x-auto border-b border-line">
+      {TABS.map(({ to, label, icon: Icon }) => (
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) => cn(
+            'flex items-center gap-2 whitespace-nowrap border-b-2 px-3 pb-3 pt-1 text-sm transition-colors',
+            isActive ? 'border-primary font-medium text-ink' : 'border-transparent text-muted hover:text-ink',
+          )}
+        >
+          <Icon size={16} aria-hidden />
+          {label}
+        </NavLink>
+      ))}
+    </nav>
+    <div className="rounded-card border border-line bg-surface p-5 sm:p-8">
+      <Outlet />
     </div>
-  );
-};
+  </div>
+);
+
 export default SecurityLayout;

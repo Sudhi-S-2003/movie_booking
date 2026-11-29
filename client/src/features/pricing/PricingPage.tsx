@@ -1,14 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Tags } from 'lucide-react';
-import { DashboardPage } from '../../components/dashboard/DashboardPage.js';
 import { SEO } from '../../components/common/SEO.js';
 import { billingApi, manageApi, servicesApi } from '../../services/api/platform.api.js';
 import { formatBps, formatMoney, MICROS } from '../../utils/money.js';
 import { toast } from '../../utils/toast.js';
 import type { CatalogService, MarkupType, PriceRule } from '../../types/platform.js';
 import { useAccount, can, isResellerRole } from '../platform/useAccount.js';
-import { Badge, Button, Field, Input, Panel, QueryState, Select } from '../platform/ui.js';
+import { Badge, Button, DataTable, EmptyState, Field, Input, PageHeader, Dropdown, Panel, QueryState } from '../../components/ui/index.js';
 import { errorMessage, formatDate } from '../platform/format.js';
 
 /** Convert the form's human value into the API's integer value. */
@@ -33,12 +32,11 @@ const CatalogRow = ({ service, canEditPrice }: { service: CatalogService; canEdi
   });
   return (
     <tr>
-      <td className="py-2"><p className="font-semibold">{service.name}</p><p className="text-xs text-slate-500">{service.key} · per {service.unitLabel}</p></td>
+      <td><p className="font-semibold">{service.name}</p><p className="text-xs text-muted">{service.key} · per {service.unitLabel}</p></td>
       <td><Input aria-label={`${service.name} base price`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} disabled={!canEditPrice} className="max-w-[140px]" /></td>
       <td>
-        <Select aria-label={`${service.name} status`} value={status} onChange={(e) => setStatus(e.target.value as CatalogService['status'])} className="max-w-[140px]">
-          <option value="active">Active</option><option value="beta">Beta</option><option value="disabled">Disabled</option>
-        </Select>
+        <Dropdown<CatalogService['status']> label={`${service.name} status`} size="sm" className="w-36" value={status} onChange={setStatus}
+          options={[{ value: 'active', label: 'Active' }, { value: 'beta', label: 'Beta' }, { value: 'disabled', label: 'Disabled' }]} />
       </td>
       <td className="text-right"><Button variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button></td>
     </tr>
@@ -62,16 +60,12 @@ const MarkupForm = ({ services, onSubmit, pending, submitLabel, children }: {
     }}>
       {children}
       <Field label="Service">
-        <Select value={serviceKey} onChange={(e) => setServiceKey(e.target.value)}>
-          <option value="*">All services</option>
-          {services.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
-        </Select>
+        <Dropdown label="Service" value={serviceKey} onChange={setServiceKey}
+          options={[{ value: '*', label: 'All services' }, ...services.map((s) => ({ value: s.key, label: s.name }))]} />
       </Field>
       <Field label="Markup type">
-        <Select value={type} onChange={(e) => setType(e.target.value as MarkupType)}>
-          <option value="percent">Percent of price</option>
-          <option value="fixed">Fixed ₹ per unit</option>
-        </Select>
+        <Dropdown<MarkupType> label="Markup type" value={type} onChange={setType}
+          options={[{ value: 'percent', label: 'Percent of price' }, { value: 'fixed', label: 'Fixed ₹ per unit' }]} />
       </Field>
       <Field label={type === 'percent' ? 'Markup (%)' : 'Markup (₹ / unit)'}><Input required inputMode="decimal" value={raw} onChange={(e) => setRaw(e.target.value)} /></Field>
       <div className="flex items-end"><Button type="submit" loading={pending}>{submitLabel}</Button></div>
@@ -86,14 +80,14 @@ const RulesList = ({ rules, nameOf }: { rules: PriceRule[]; nameOf: (r: PriceRul
     onSuccess: () => { toast.success('Markup removed'); void qc.invalidateQueries({ queryKey: ['billing', 'rules'] }); },
     onError: (e) => toast.error(errorMessage(e)),
   });
-  if (!rules.length) return <p className="py-4 text-sm text-slate-500">No markups yet — the base price applies.</p>;
+  if (!rules.length) return <EmptyState title="No markups yet" description="The base price applies." className="py-6" />;
   return (
-    <ul className="divide-y divide-white/5">
+    <ul className="divide-y divide-line">
       {rules.map((r) => (
         <li key={r._id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
           <span>{nameOf(r)} · <span className="font-mono">{r.serviceKey === '*' ? 'all services' : r.serviceKey}</span></span>
           <span className="flex items-center gap-3"><span className="font-semibold">{describeRule(r)}</span>
-            <span className="text-xs text-slate-500">{formatDate(r.updatedAt)}</span>
+            <span className="text-xs text-muted">{formatDate(r.updatedAt)}</span>
             <Button variant="ghost" loading={del.isPending && del.variables === r._id} onClick={() => del.mutate(r._id)}>Remove</Button></span>
         </li>
       ))}
@@ -132,20 +126,19 @@ export const PricingPage = () => {
   const customerRules = (rules.data ?? []).filter((r) => r.scope === 'customer' && r.resellerId === me?.id);
 
   return (
-    <DashboardPage title="Pricing" icon={<Tags size={20} />} subtitle="Customer price = base price + reseller markup (set by the platform) + customer markup (set by the reseller).">
+    <div>
+      <PageHeader title="Pricing" description="What customers pay: the base price, plus the reseller markup set by the platform, plus the customer markup set by the reseller." icon={<Tags className="h-5 w-5" aria-hidden />} />
       <SEO title="Pricing" description="Service prices and markups" />
       <div className="space-y-6">
         {canManageCatalog && (
           <Panel title="Service catalog & base prices">
             <QueryState isLoading={catalog.isLoading} error={catalog.error} onRetry={() => void catalog.refetch()}>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="py-2">Service</th><th>Base price (₹ / unit)</th><th>Status</th><th /></tr></thead>
-                  <tbody className="divide-y divide-white/5">
+              <DataTable>
+                  <thead><tr><th>Service</th><th>Base price (₹ / unit)</th><th>Status</th><th /></tr></thead>
+                  <tbody>
                     {catalog.data?.map((s) => <CatalogRow key={s.key} service={s} canEditPrice={can(me, 'pricing.manage')} />)}
                   </tbody>
-                </table>
-              </div>
+                </DataTable>
             </QueryState>
           </Panel>
         )}
@@ -154,10 +147,8 @@ export const PricingPage = () => {
           <Panel title="Reseller markups (platform-defined)">
             <MarkupForm services={services} onSubmit={(v) => { if (!resellerId) { toast.error('Choose a reseller'); return; } setReseller.mutate(v); }} pending={setReseller.isPending} submitLabel="Save markup">
               <Field label="Reseller">
-                <Select value={resellerId} onChange={(e) => setResellerId(e.target.value)}>
-                  <option value="">Select…</option>
-                  {resellers.data?.items.map((r) => <option key={r.id} value={r.id}>{r.name} (@{r.username})</option>)}
-                </Select>
+                <Dropdown label="Reseller" placeholder="Choose a reseller" value={resellerId || null} onChange={setResellerId} loading={resellers.isLoading}
+                  options={(resellers.data?.items ?? []).map((r) => ({ value: r.id, label: r.name, description: `@${r.username}` }))} />
               </Field>
             </MarkupForm>
             <div className="mt-4"><RulesList rules={resellerRules} nameOf={(r) => resellerName(r.resellerId)} /></div>
@@ -175,7 +166,7 @@ export const PricingPage = () => {
           <QueryState isLoading={mine.isLoading} error={mine.error} onRetry={() => void mine.refetch()}>
             <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {mine.data?.map((s) => (
-                <li key={s.key} className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3 py-2 text-sm">
+                <li key={s.key} className="flex items-center justify-between rounded-ui bg-surface-2 px-3 py-2 text-sm">
                   <span>{s.name}</span>
                   <span className="flex items-center gap-2 tabular-nums">{s.unitPrice != null ? `${formatMoney(s.unitPrice)}/${s.unitLabel}` : '—'}{!s.allowed && <Badge value="disabled" label="n/a" />}</span>
                 </li>
@@ -184,6 +175,6 @@ export const PricingPage = () => {
           </QueryState>
         </Panel>
       </div>
-    </DashboardPage>
+    </div>
   );
 };

@@ -110,8 +110,7 @@ export interface ShowtimesListResponse {
 }
 
 export interface LockSeatResponse {
-  reservation?: SeatReservation;
-  reservations?: SeatReservation[];
+  reservations: SeatReservation[];
 }
 
 export interface UnlockSeatResponse {
@@ -274,9 +273,13 @@ export interface IssueResponse {
 export interface IssuesListQuery {
   page?: number;
   limit?: number;
-  status?: IssueStatus;
-  priority?: IssuePriority;
+  /** One status or a comma-separated list, e.g. "OPEN,IN_PROGRESS". */
+  status?: IssueStatus | string;
+  /** One priority or a comma-separated list, e.g. "HIGH,CRITICAL". */
+  priority?: IssuePriority | string;
   category?: string;
+  /** Title contains, or a full ticket id. */
+  q?: string;
 }
 
 export interface IssuesListResponse {
