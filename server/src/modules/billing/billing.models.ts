@@ -26,10 +26,18 @@ export interface IBillingAccount {
   pendingEarnings: number;
   lifetimeEarnings: number;
   state: AccountState;
+  /** Why the account is frozen: 'manual' (staff) or 'overdue' (unpaid invoice; lifted automatically on payment). */
+  frozenReason: 'manual' | 'overdue' | null;
   /** System-only: never blocked, balance never reduced (protected super admin). */
   isUnlimited: boolean;
   /** Day of month (1-28) the postpaid cycle closes. */
   cycleDay: number;
+  /** Owner-set cap on what guest-link chats may spend per day (micros, IST day). null = no cap. */
+  guestDailyCap: number | null;
+  /** Printed on invoices: legal name, GSTIN (B2B, optional) and address. */
+  billingName: string | null;
+  gstin: string | null;
+  billingAddress: string | null;
   /** Start of the currently open postpaid cycle. */
   cycleStart: Date;
   createdAt: Date;
@@ -48,9 +56,14 @@ const BillingAccountSchema = new Schema<IBillingAccount>(
     pendingEarnings: { type: Number, default: 0, min: 0, validate: int },
     lifetimeEarnings: { type: Number, default: 0, min: 0, validate: int },
     state: { type: String, enum: Object.values(AccountState), default: AccountState.ACTIVE },
+    frozenReason: { type: String, enum: ['manual', 'overdue', null], default: null },
     isUnlimited: { type: Boolean, default: false },
     cycleDay: { type: Number, default: 1, min: 1, max: 28 },
     cycleStart: { type: Date, default: () => new Date() },
+    guestDailyCap: { type: Number, default: null, min: 0 },
+    billingName: { type: String, default: null, maxlength: 120 },
+    gstin: { type: String, default: null, maxlength: 15 },
+    billingAddress: { type: String, default: null, maxlength: 300 },
   },
   { timestamps: true },
 );
@@ -143,9 +156,44 @@ export interface IUsageRecord {
   invoiceId?: Id;
   idempotencyKey: string;
   description: string;
+  /**
+   * Statement view, in micros: prepaid = wallet before / after (goes down);
+   * postpaid = current cycle's bill before / after (goes up); null = unlimited.
+   */
+  balanceBefore?: number | null;
+  balanceAfter?: number | null;
+  /** Price tier within the service that set the base price (e.g. chat 'guest'). */
+  priceTier?: string;
+  /** Where the charge came from (shown and filterable on the usage page). */
+  source: IUsageSource;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * app    a signed-in user in the web app
+ * guest  a website visitor on a signed guest link (billed to the link's owner)
+ * api    an external system calling with an API key / OAuth client
+ * bot    an automated chatbot reply
+ */
+export const USAGE_CHANNELS = ['app', 'guest', 'api', 'bot'] as const;
+export type UsageChannel = (typeof USAGE_CHANNELS)[number];
+export interface IUsageSource {
+  channel: UsageChannel;
+  /** The conversation (chat / bot) the charge belongs to, when there is one. */
+  conversationId?: Id;
+  /** Short human label: the guest's name, the bot or app name. */
+  label?: string;
+}
+
+const UsageSourceSchema = new Schema<IUsageSource>(
+  {
+    channel: { type: String, enum: USAGE_CHANNELS, default: 'app' },
+    conversationId: { type: Schema.Types.ObjectId },
+    label: { type: String, maxlength: 80 },
+  },
+  { _id: false },
+);
 
 const PriceHopSchema = new Schema<IPriceHop>(
   {
@@ -161,7 +209,8 @@ const UsageRecordSchema = new Schema<IUsageRecord>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     ancestors: { type: [Schema.Types.ObjectId], default: [] },
     serviceKey: { type: String, required: true },
-    units: { type: Number, required: true, min: 0, validate: int },
+    // Units in steps of 0.125 (eighths), e.g. chat emoji 0.5, cards 1.25.
+    units: { type: Number, required: true, min: 0, validate: { validator: (v: number) => Number.isInteger(v * 8), message: 'units must be a multiple of 0.125' } },
     basePrice: { type: Number, required: true, validate: int },
     unitPrice: { type: Number, required: true, validate: int },
     hops: { type: [PriceHopSchema], default: [] },
@@ -174,10 +223,17 @@ const UsageRecordSchema = new Schema<IUsageRecord>(
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice' },
     idempotencyKey: { type: String, required: true, unique: true },
     description: { type: String, default: '', maxlength: 200 },
+    balanceBefore: { type: Number, default: null },
+    balanceAfter: { type: Number, default: null },
+    priceTier: { type: String, maxlength: 40 },
+    source: { type: UsageSourceSchema, default: () => ({ channel: 'app' }) },
   },
   { timestamps: true },
 );
 UsageRecordSchema.index({ userId: 1, createdAt: -1 });
+// Usage page filters (newest first): by service, by source.
+UsageRecordSchema.index({ userId: 1, serviceKey: 1, createdAt: -1 });
+UsageRecordSchema.index({ userId: 1, 'source.channel': 1, createdAt: -1 });
 UsageRecordSchema.index({ userId: 1, status: 1, createdAt: 1 });
 UsageRecordSchema.index({ ancestors: 1, createdAt: -1 });
 UsageRecordSchema.index({ 'hops.resellerId': 1, createdAt: -1 });
@@ -234,6 +290,13 @@ export interface IInvoice {
   periodStart: Date;
   periodEnd: Date;
   lines: IInvoiceLine[];
+  /** Sum of the usage lines, before tax (micros). */
+  subtotal: number;
+  /** GST breakdown (see gst.ts); kind 'none' when not registered. */
+  tax: { rate: number; kind: 'none' | 'intra' | 'inter'; cgst: number; sgst: number; igst: number; total: number; placeOfSupply: string | null };
+  /** Seller and buyer as they were when the invoice was issued. */
+  seller: { name: string; gstin: string | null; address?: string | null };
+  buyer: { name: string; gstin: string | null; address?: string | null };
   total: number;
   status: InvoiceStatus;
   dueAt: Date;
@@ -241,6 +304,10 @@ export interface IInvoice {
   paymentMethod?: InvoicePaymentMethod;
   paymentReference?: string;
   paidBy?: Id;
+  /** Due-soon reminder sent (once). */
+  reminderSentAt?: Date;
+  /** Marked overdue (account frozen until paid). */
+  overdueAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -253,6 +320,17 @@ const InvoiceSchema = new Schema<IInvoice>(
     periodStart: { type: Date, required: true },
     periodEnd: { type: Date, required: true },
     lines: [{ _id: false, serviceKey: String, units: Number, amount: Number, records: Number }],
+    subtotal: { type: Number, required: true, min: 0, validate: int },
+    tax: {
+      _id: false,
+      rate: { type: Number, default: 0 },
+      kind: { type: String, enum: ['none', 'intra', 'inter'], default: 'none' },
+      cgst: { type: Number, default: 0 }, sgst: { type: Number, default: 0 }, igst: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+      placeOfSupply: { type: String, default: null },
+    },
+    seller: { _id: false, name: String, gstin: { type: String, default: null }, address: { type: String, default: null } },
+    buyer: { _id: false, name: String, gstin: { type: String, default: null }, address: { type: String, default: null } },
     total: { type: Number, required: true, min: 0, validate: int },
     status: { type: String, enum: Object.values(InvoiceStatus), default: InvoiceStatus.ISSUED },
     dueAt: { type: Date, required: true },
@@ -260,6 +338,8 @@ const InvoiceSchema = new Schema<IInvoice>(
     paymentMethod: { type: String, enum: Object.values(InvoicePaymentMethod) },
     paymentReference: { type: String, maxlength: 200 },
     paidBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reminderSentAt: { type: Date },
+    overdueAt: { type: Date },
   },
   { timestamps: true },
 );

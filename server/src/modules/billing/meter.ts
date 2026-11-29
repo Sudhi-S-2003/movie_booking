@@ -1,5 +1,5 @@
 import type { Response } from 'express';
-import ApiError from '../../services/error/ApiError.js';
+import ApiError from '../../core/http/ApiError.js';
 import { chargeUsage, type ChargeRequest, type ChargeResult } from './charge.service.js';
 import { BillingAccount } from './billing.models.js';
 
@@ -8,6 +8,9 @@ export const tokensForLength = (length: number): number =>
   Math.max(1, Math.ceil((Number.isFinite(length) && length > 0 ? Math.floor(length) : 0) / 4));
 
 export const tokensForText = (text: string): number => tokensForLength(typeof text === 'string' ? text.length : 0);
+
+// Chat size bands live in chatUnits.ts (no imports); re-exported for callers of the meter.
+export { CHAT_MAX_CHARS, CHAT_UNIT_BANDS, CHAT_TYPE_UNITS, chatUnitsForLength, chatUnitsForText, chatUnitsForMessage } from './chatUnits.js';
 
 export interface MeterOutcome {
   cost: number;

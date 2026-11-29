@@ -9,6 +9,8 @@ import { log } from './helpers.js';
 export const clearDatabase = async () => {
   log('🗑️', 'Dropping development database...');
   await mongoose.connection.dropDatabase();
-  await mongoose.connection.syncIndexes();
+  // After a drop there are no stale indexes to remove, so build every model's
+  // indexes at once instead of syncIndexes' one-model-at-a-time pass.
+  await Promise.all(Object.values(mongoose.connection.models).map((m) => m.createIndexes()));
   log('✅', 'Database reset');
 };

@@ -5,7 +5,7 @@ import { withTransaction } from '../../db/transaction.js';
 import { Errors } from '../../core/http/errors.js';
 import { assertServiceAccess } from '../catalog/entitlement.service.js';
 import { quotePrice, type PriceQuote } from './pricing.service.js';
-import { BillingAccount, UsageRecord, type IUsageRecord } from './billing.models.js';
+import { BillingAccount, UsageRecord, type IUsageRecord, type UsageChannel } from './billing.models.js';
 import { ensureBillingAccount, postEntry } from './billingAccount.service.js';
 import { AccountState, BillingMode, LedgerKind, UsageStatus } from './billing.constants.js';
 
@@ -26,6 +26,10 @@ export interface ChargeRequest {
   session?: ClientSession | null | undefined;
   /** Skip the entitlement check (caller already enforced it). */
   skipAccessCheck?: boolean;
+  /** Price tier within the service (e.g. chat 'guest', 'group-lt25'); base price when omitted. */
+  priceTier?: string | undefined;
+  /** Where the charge came from; defaults to { channel: 'app' }. */
+  source?: { channel: UsageChannel; conversationId?: string | mongoose.Types.ObjectId | undefined; label?: string | undefined };
 }
 
 export interface ChargeResult {
@@ -33,16 +37,24 @@ export interface ChargeResult {
   duplicate: boolean;
 }
 
-/** Split a quote into per-hop amounts for `units`. */
-const breakdown = (quote: PriceQuote, units: number) => ({
-  total: quote.unitPrice * units,
-  platformAmount: quote.platformPerUnit * units,
-  hops: quote.hops.map((h) => ({
+/**
+ * Split a quote into per-hop amounts for `units`. Units may be fractional, in steps of 0.125 (chat
+ * emoji 0.5, cards 1.25), so each share is rounded to whole micros and the
+ * total is their sum: what the customer pays always equals what the platform
+ * and every reseller receive, to the micro. (Whole units give exactly the
+ * same numbers as before.)
+ */
+const breakdown = (quote: PriceQuote, units: number) => {
+  const hops = quote.hops.map((h) => ({
     resellerId: h.resellerId ? new mongoose.Types.ObjectId(h.resellerId) : null,
     markupPerUnit: h.markupPerUnit,
-    amount: h.markupPerUnit * units,
-  })),
-});
+    amount: Math.round(h.markupPerUnit * units),
+  }));
+  // The platform's own hop (resellerId null) is already inside platformPerUnit.
+  const platformAmount = Math.round(quote.platformPerUnit * units);
+  const resellerShare = hops.filter((h) => h.resellerId).reduce((n, h) => n + h.amount, 0);
+  return { total: platformAmount + resellerShare, platformAmount, hops };
+};
 
 /** Credit each reseller its markup (prepaid: now; postpaid: as pending). */
 const distributeEarnings = async (
@@ -84,20 +96,25 @@ const distributeEarnings = async (
  * Everything runs in one transaction, keyed by `idempotencyKey`.
  */
 export const chargeUsage = async (req: ChargeRequest): Promise<ChargeResult> => {
-  if (!Number.isInteger(req.units) || req.units < 0) throw Errors.badRequest('Units must be a non-negative integer');
+  // Units in steps of 0.125 (eighths): 0.125, 0.25 … 1, 1.125 … (chat emoji 0.5, cards 1.25).
+  if (!Number.isFinite(req.units) || req.units < 0 || !Number.isInteger(req.units * 8)) throw Errors.badRequest('Units must be a non-negative multiple of 0.125');
   if (!req.skipAccessCheck) await assertServiceAccess(req.user, req.serviceKey);
 
   const idempotencyKey = req.idempotencyKey ?? `auto:${randomUUID()}`;
   const existing = await UsageRecord.findOne({ idempotencyKey }).lean();
   if (existing) return { usage: existing as ChargeResult['usage'], duplicate: true };
 
-  const quote = await quotePrice(req.user, req.serviceKey);
+  const quote = await quotePrice(req.user, req.serviceKey, req.priceTier);
   const { total, platformAmount, hops } = breakdown(quote, req.units);
 
   try {
     const run = async (session: ClientSession): Promise<ChargeResult> => {
       const account = await ensureBillingAccount(req.user, session);
-      if (account.state === AccountState.FROZEN) throw Errors.forbidden('Billing account is frozen. Contact your provider.');
+      if (account.state === AccountState.FROZEN) {
+        throw Errors.forbidden(account.frozenReason === 'overdue'
+          ? 'You have an overdue invoice. Pay it to continue using services.'
+          : 'Billing account is frozen. Contact your provider.');
+      }
 
       const base = {
         userId: req.user._id,
@@ -113,11 +130,19 @@ export const chargeUsage = async (req: ChargeRequest): Promise<ChargeResult> => 
         unlimited: account.isUnlimited,
         idempotencyKey,
         description: req.description.slice(0, 200),
+        ...(req.priceTier ? { priceTier: req.priceTier } : {}),
+        source: {
+          channel: req.source?.channel ?? 'app',
+          ...(req.source?.conversationId ? { conversationId: req.source.conversationId } : {}),
+          ...(req.source?.label ? { label: req.source.label.slice(0, 80) } : {}),
+        },
       };
 
-      // Unlimited and zero-cost charges never touch balances.
+      // Unlimited and zero-cost charges never touch balances (unlimited: balance
+      // stays null = "Unlimited"; zero-cost prepaid: before = after).
       if (account.isUnlimited || total === 0) {
-        const [usage] = await UsageRecord.create([{ ...base, walletDebited: 0, status: UsageStatus.SETTLED }], { session });
+        const bal = account.isUnlimited || account.mode !== BillingMode.PREPAID ? null : account.balance;
+        const [usage] = await UsageRecord.create([{ ...base, walletDebited: 0, status: UsageStatus.SETTLED, balanceBefore: bal, balanceAfter: bal }], { session });
         return { usage: usage!.toObject() as ChargeResult['usage'], duplicate: false };
       }
 
@@ -126,7 +151,7 @@ export const chargeUsage = async (req: ChargeRequest): Promise<ChargeResult> => 
         // is written, so a caller sharing this transaction can't commit a
         // half-recorded charge.
         const usageId = new mongoose.Types.ObjectId();
-        await postEntry(session, {
+        const entry = await postEntry(session, {
           userId: req.user._id as mongoose.Types.ObjectId,
           direction: 'debit',
           kind: LedgerKind.USAGE_DEBIT,
@@ -134,7 +159,10 @@ export const chargeUsage = async (req: ChargeRequest): Promise<ChargeResult> => 
           description: req.description.slice(0, 200) || `${req.serviceKey} usage`,
           usageId,
         });
-        const [usage] = await UsageRecord.create([{ _id: usageId, ...base, walletDebited: total, status: UsageStatus.SETTLED }], { session });
+        // Statement view on the usage page: wallet before → amount → after.
+        const balanceAfter = entry.balanceAfter;
+        const balanceBefore = balanceAfter === null ? null : balanceAfter + total;
+        const [usage] = await UsageRecord.create([{ _id: usageId, ...base, walletDebited: total, status: UsageStatus.SETTLED, balanceBefore, balanceAfter }], { session });
         await distributeEarnings(session, usage!, 'settle');
         return { usage: usage!.toObject() as ChargeResult['usage'], duplicate: false };
       }
@@ -153,7 +181,10 @@ export const chargeUsage = async (req: ChargeRequest): Promise<ChargeResult> => 
           creditLimit: account.creditLimit, unbilled: account.unbilled, outstanding: account.outstanding, required: total,
         });
       }
-      const [usage] = await UsageRecord.create([{ ...base, walletDebited: 0, status: UsageStatus.UNBILLED }], { session });
+      // Postpaid statement view: the current cycle's bill goes UP (prepaid wallets go down);
+      // the cycle is invoiced when it closes (generateDueInvoices).
+      const billAfter = reserved.unbilled;
+      const [usage] = await UsageRecord.create([{ ...base, walletDebited: 0, status: UsageStatus.UNBILLED, balanceBefore: billAfter - total, balanceAfter: billAfter }], { session });
       await distributeEarnings(session, usage!, 'pending');
       return { usage: usage!.toObject() as ChargeResult["usage"], duplicate: false };
     };

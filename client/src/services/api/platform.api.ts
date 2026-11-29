@@ -1,7 +1,7 @@
 import { http } from './http.js';
 import type {
   Account, ManagedAccount, Paginated, ServiceEntry, CatalogService, BillingSummary, LedgerEntry,
-  UsageRecord, Invoice, PriceRule, PlatformOverview, AuditEntry, ResellerApplication, BillingMode,
+  UsageRecord, UsageFilters, UsageSummary, Invoice, BillingSettingsInput, PublicCatalogService, PriceRule, PlatformOverview, AuditEntry, ResellerApplication, BillingMode,
   MarkupType, Role, BillingAccountSummary, ResellerEarnings,
 } from '../../types/platform.js';
 
@@ -48,7 +48,7 @@ export const manageApi = {
 
 export const servicesApi = {
   mine: () => unwrap(http.get<Data<ServiceEntry[]>>('/services')),
-  publicCatalog: () => unwrap(http.get<Data<CatalogService[]>>('/services/public')),
+  publicCatalog: () => unwrap(http.get<Data<PublicCatalogService[]>>('/services/public')),
   setEnabled: (key: string, enabled: boolean) => unwrap(http.put<Data<unknown>>(`/services/${key}/enabled`, { enabled })),
   forUser: (userId: string) => unwrap(http.get<Data<ServiceEntry[]>>(`/services/users/${userId}`)),
   assign: (userId: string, key: string, allowed: boolean) =>
@@ -62,8 +62,11 @@ export type PageParams = { page?: number; limit?: number; serviceKey?: string } 
 
 export const billingApi = {
   summary: () => unwrap(http.get<Data<BillingSummary>>('/billing/summary')),
+  updateSettings: (body: BillingSettingsInput) => unwrap(http.put<Data<BillingSummary['account']>>('/billing/settings', body)),
+  invoice: (id: string) => unwrap(http.get<Data<Invoice>>(`/billing/invoices/${id}`)),
   ledger: (params: PageParams = {}) => unwrap(http.get<Data<Paginated<LedgerEntry>>>('/billing/ledger', { params })),
-  usage: (params: PageParams = {}) => unwrap(http.get<Data<Paginated<UsageRecord>>>('/billing/usage', { params })),
+  usage: (params: PageParams & UsageFilters = {}) =>
+    unwrap(http.get<Data<Paginated<UsageRecord> & { summary: UsageSummary }>>('/billing/usage', { params })),
   invoices: (params: { status?: string; userId?: string; page?: number } = {}) =>
     unwrap(http.get<Data<Paginated<Invoice>>>('/billing/invoices', { params })),
   payInvoice: (id: string, method: 'wallet' | 'provider' | 'offline', reference?: string) =>
@@ -90,4 +93,36 @@ export const billingApi = {
   platformReport: () => unwrap(http.get<Data<PlatformOverview>>('/billing/reports/platform')),
   resellerReport: () => unwrap(http.get<Data<ResellerEarnings>>('/billing/reports/reseller')),
   runCycles: () => unwrap(http.post<Data<{ checked: number; issued: number }>>('/billing/cycles/run', {})),
+};
+
+// ─── Sign in with the platform (OAuth apps + consent) ──────────────────────
+
+export interface OAuthAppRecord {
+  id: string;
+  name: string;
+  clientId: string;
+  redirectUris: string[];
+  logoUrl: string | null;
+  revoked: boolean;
+  createdAt: string;
+}
+
+export interface ConsentInfo {
+  appName: string;
+  publisher: string;
+  logoUrl: string | null;
+  scopes: string[];
+  redirectHost: string;
+}
+
+export const oauthApi = {
+  apps: () => unwrap(http.get<Data<OAuthAppRecord[]>>('/oauth/clients')),
+  createApp: (body: { name: string; redirectUris: string[] }) =>
+    unwrap(http.post<Data<{ client: OAuthAppRecord; clientSecret: string }>>('/oauth/clients', body)),
+  updateApp: (id: string, body: { name?: string; redirectUris?: string[] }) =>
+    unwrap(http.patch<Data<OAuthAppRecord>>(`/oauth/clients/${id}`, body)),
+  rotateSecret: (id: string) => unwrap(http.post<Data<{ clientSecret: string }>>(`/oauth/clients/${id}/rotate-secret`, {})),
+  revokeApp: (id: string) => unwrap(http.delete<Data<unknown>>(`/oauth/clients/${id}`)),
+  describe: (params: Record<string, string>) => unwrap(http.get<Data<ConsentInfo>>('/oauth/authorize', { params })),
+  approve: (params: Record<string, string>) => unwrap(http.post<Data<{ redirectTo: string }>>('/oauth/authorize', params)),
 };

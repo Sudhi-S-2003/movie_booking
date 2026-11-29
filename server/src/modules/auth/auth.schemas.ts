@@ -18,7 +18,6 @@ export const registerSchema = z.object({
   username: usernameSchema,
   email: z.string().trim().toLowerCase().email('Enter a valid email'),
   password: passwordSchema,
-  resellerCode: z.string().trim().max(40).optional(),
   captchaText: z.string().min(1, 'Captcha is required'),
   captchaToken: z.string().min(1, 'Captcha is required'),
 });

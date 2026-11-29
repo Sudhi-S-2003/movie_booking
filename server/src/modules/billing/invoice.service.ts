@@ -1,6 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
 import type { Request } from 'express';
-import { randomBytes } from 'node:crypto';
 import { User } from '../../models/user.model.js';
 import type { IUser } from '../../interfaces/models.interface.js';
 import { withTransaction } from '../../db/transaction.js';
@@ -13,13 +12,13 @@ import { ensureBillingAccount, postEntry } from './billingAccount.service.js';
 import {
   BillingMode, INVOICE_DUE_DAYS, InvoicePaymentMethod, InvoiceStatus, LedgerKind, UsageStatus,
 } from './billing.constants.js';
+import { unfreezeIfSettled } from './billingFreeze.js';
+import { computeGst, nextInvoiceNumber, sellerParty } from './gst.js';
 
 type Actor = AccessSubject & Pick<IUser, 'name'>;
 type Ctx = Pick<Request, 'user' | 'ip' | 'socket' | 'headers'>;
 type Id = mongoose.Types.ObjectId;
 
-const invoiceNumber = (at: Date) =>
-  `INV-${at.getUTCFullYear()}${String(at.getUTCMonth() + 1).padStart(2, '0')}-${randomBytes(4).toString('hex').toUpperCase()}`;
 
 /** Next cycle-close date on or after `from` for a given day of month. */
 export const nextCycleClose = (cycleStart: Date, cycleDay: number): Date => {
@@ -47,23 +46,30 @@ export const closeCycle = async (userId: Id | string, periodEnd: Date, ctx: Ctx 
     }
 
     const lines = new Map<string, { serviceKey: string; units: number; amount: number; records: number }>();
-    let total = 0;
+    let subtotal = 0;
     for (const u of usages) {
       const line = lines.get(u.serviceKey) ?? { serviceKey: u.serviceKey, units: 0, amount: 0, records: 0 };
       line.units += u.units;
       line.amount += u.total;
       line.records += 1;
       lines.set(u.serviceKey, line);
-      total += u.total;
+      subtotal += u.total;
     }
+    // GST on top of the usage (none unless the platform is GST-registered; see gst.ts).
+    const tax = computeGst(subtotal, account.gstin);
+    const total = subtotal + tax.total;
 
-    const user = await User.findById(userId).select('ancestors').session(session).lean();
+    const user = await User.findById(userId).select('ancestors name').session(session).lean<{ ancestors?: Id[]; name?: string }>();
     const [invoice] = await Invoice.create([{
-      number: invoiceNumber(periodEnd),
+      number: await nextInvoiceNumber(periodEnd, session),
       userId, ancestors: user?.ancestors ?? [],
       periodStart, periodEnd,
       lines: [...lines.values()],
+      subtotal,
+      tax,
       total,
+      seller: sellerParty(),
+      buyer: { name: account.billingName || user?.name || 'Customer', gstin: account.gstin ?? null, address: account.billingAddress ?? null },
       status: InvoiceStatus.ISSUED,
       dueAt: new Date(periodEnd.getTime() + INVOICE_DUE_DAYS * 86_400_000),
     }], { session });
@@ -73,7 +79,8 @@ export const closeCycle = async (userId: Id | string, periodEnd: Date, ctx: Ctx 
       { $set: { status: UsageStatus.INVOICED, invoiceId: invoice!._id } },
       { session },
     );
-    account.unbilled -= total;
+    // The current bill (usage) moves to the invoice; tax is owed on top.
+    account.unbilled -= subtotal;
     account.outstanding += total;
     await account.save({ session });
     await audit(ctx, { action: 'billing.invoice_issued', targetType: 'invoice', targetId: String(invoice!._id), targetAncestors: user?.ancestors, changes: { total, usages: usages.length } }, session);
@@ -82,9 +89,12 @@ export const closeCycle = async (userId: Id | string, periodEnd: Date, ctx: Ctx 
 
 /** Close every postpaid cycle that is due as of `now` (scheduled job + staff trigger). */
 export const generateDueInvoices = async (now = new Date()): Promise<{ checked: number; issued: number }> => {
-  const accounts = await BillingAccount.find({ mode: BillingMode.POSTPAID }).select('userId cycleStart cycleDay').lean();
+  // Streamed with a cursor: memory stays flat however many postpaid accounts exist.
+  let checked = 0;
   let issued = 0;
-  for (const a of accounts) {
+  const cursor = BillingAccount.find({ mode: BillingMode.POSTPAID }).select('userId cycleStart cycleDay').lean().cursor({ batchSize: 200 });
+  for await (const a of cursor) {
+    checked += 1;
     const close = nextCycleClose(a.cycleStart, a.cycleDay);
     if (close > now) continue;
     try {
@@ -93,7 +103,7 @@ export const generateDueInvoices = async (now = new Date()): Promise<{ checked: 
       console.error(`[billing] closing cycle for ${String(a.userId)} failed:`, err);
     }
   }
-  return { checked: accounts.length, issued };
+  return { checked, issued };
 };
 
 /** Credit resellers the markups that were pending on this invoice's usage. */
@@ -182,6 +192,8 @@ export const payInvoice = async (
     invoice.paidBy = actor._id as Id;
     await invoice.save({ session });
     await audit(ctx, { action: 'billing.invoice_paid', targetType: 'invoice', targetId: invoiceId, targetAncestors: customer.ancestors, changes: { method, total: invoice.total, reference } }, session);
+    // Paying the last overdue invoice lifts an automatic (overdue) freeze.
+    await unfreezeIfSettled(customer._id, session);
     return invoice.toObject();
   });
 };

@@ -10,6 +10,8 @@ export const SUPER_ADMIN = { email: 'owner@test.local', password: 'Owner-Pass-12
 
 export interface Harness {
   baseUrl: string;
+  /** Origin for socket.io-client (namespaces are appended). */
+  socketUrl: string;
   close: () => Promise<void>;
 }
 
@@ -39,10 +41,14 @@ export const setup = async (): Promise<Harness> => {
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
+  const { initSocket, closeSocket } = await import('../src/socket/index.js');
+  initSocket(server);
   const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${port}/api`,
+    socketUrl: `http://127.0.0.1:${port}`,
     close: async () => {
+      await closeSocket();
       await new Promise<void>((r) => server.close(() => r()));
       await mongoose.connection.dropDatabase();
       await mongoose.disconnect();
@@ -67,6 +73,8 @@ export const api = async <T = any>(
     headers: {
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      // Behave like the web app: send the reseller portal the token signed in through.
+      ...(token && portalByToken.has(token) ? { 'x-reseller': portalByToken.get(token)! } : {}),
       ...headers,
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -77,14 +85,35 @@ export const api = async <T = any>(
 
 /** Mint a captcha challenge with a known answer (bypasses the image). */
 export const captcha = async (answer = 'ABCD') => {
-  const { createCaptchaToken } = await import('../src/utils/captcha.utils.js');
+  const { createCaptchaToken } = await import('../src/modules/auth/captcha.js');
   return { captchaText: answer, captchaToken: await createCaptchaToken(answer) };
 };
 
-export const login = async (baseUrl: string, identifier: string, password: string): Promise<string> => {
-  const res = await api(baseUrl, 'POST', '/auth/login', { body: { identifier, password, ...(await captcha()) } });
+/** Portal (reseller code) each test token signed in through. */
+const portalByToken = new Map<string, string>();
+
+/**
+ * Sign in like the web app: try the given portal (default portal when
+ * omitted); on WRONG_PORTAL follow the server's hint to the account's own
+ * portal, as the client redirects there.
+ */
+export const login = async (baseUrl: string, identifier: string, password: string, portal?: string): Promise<string> => {
+  const attempt = async (code?: string) => api(baseUrl, 'POST', '/auth/login', {
+    body: { identifier, password, ...(await captcha()) },
+    ...(code ? { headers: { 'x-reseller': code } } : {}),
+  });
+  let res = await attempt(portal);
+  let usedPortal = portal;
+  if (res.status === 403 && res.body.code === 'WRONG_PORTAL') {
+    usedPortal = (res.body.details as { resellerCode: string }).resellerCode;
+    res = await attempt(usedPortal);
+  }
+  if (res.status === 200 && typeof res.body.token === 'string' && usedPortal) portalByToken.set(res.body.token, usedPortal);
   if (res.status !== 200 || typeof res.body.token !== 'string') {
     throw new Error(`login failed for ${identifier}: ${res.status} ${JSON.stringify(res.body)}`);
   }
   return res.body.token;
 };
+
+/** Portal a test token signed in through (for socket handshakes). */
+export const portalOf = (token: string): string | undefined => portalByToken.get(token);

@@ -8,7 +8,7 @@ import type {
   ChatDatePayload,
   ChatEventPayload,
   SearchedUser,
-} from '../../components/chat/types.js';
+} from '../../features/chat/components/types.js';
 import type { Pagination } from './hashtags.api.js';
 
 // ── Response Types ───────────────────────────────────────────────────────────
@@ -214,6 +214,18 @@ export interface SendMessageBody {
 
 // ── API Client ───────────────────────────────────────────────────────────────
 
+export interface MessageInfoPerson { userId: string; name: string; username: string; avatar: string | null }
+export interface MessageInfoResponse {
+  messageId: string;
+  totalRecipients: number;
+  readCount: number;
+  deliveredSupported: boolean;
+  readers: Array<MessageInfoPerson & { readAt: string }>;
+  readersNextCursor: string | null;
+  notRead: MessageInfoPerson[];
+  notReadNextCursor: string | null;
+}
+
 export const chatApi = {
   // Conversations
   getConversations: (params?: ConversationsQuery) =>
@@ -243,6 +255,21 @@ export const chatApi = {
 
   sendMessage: (conversationId: string, body: SendMessageBody) =>
     http.post<SendMessageResponse>(`/chat/conversations/${conversationId}/messages`, body),
+
+  /** Mute this conversation for N minutes (0 = unmute); omit for always via mutedUntil far future. */
+  setMute: (conversationId: string, minutes: number) =>
+    http.put<{ mutedUntil: string | null }>(`/chat/conversations/${conversationId}/mute`, { minutes }),
+
+  /** Read receipts detail for one of the caller's own messages (cursor-paged lists). */
+  getMessageInfo: (conversationId: string, messageId: string, params: { limit?: number; readersAfter?: string; notReadAfter?: string } = {}) =>
+    http.get<MessageInfoResponse>(`/chat/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/info`, { params }),
+
+  /** Forward one message to 1–5 conversations; per-target results. */
+  forwardMessage: (messageId: string, conversationIds: string[], note?: string) =>
+    http.post<{ results: Array<{ conversationId: string; ok: boolean; messageId?: string; error?: string }> }>(
+      `/chat/messages/${encodeURIComponent(messageId)}/forward`,
+      note?.trim() ? { conversationIds, note: note.trim() } : { conversationIds },
+    ),
 
   deleteMessage: (conversationId: string, messageId: string) =>
     http.delete<{ message: ChatMessage }>(`/chat/conversations/${conversationId}/messages/${messageId}`),

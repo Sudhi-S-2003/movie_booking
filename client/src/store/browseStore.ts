@@ -12,12 +12,14 @@ export interface Pagination {
 // ── Movies ────────────────────────────────────────────────────────────────────
 
 export interface MoviesFilters {
+  /** '' = every status. */
   status: string;
   genre: string;
+  language: string;
   search: string;
 }
 
-const MOVIES_DEFAULTS: MoviesFilters = { status: 'now-showing', genre: '', search: '' };
+export const MOVIES_DEFAULTS: MoviesFilters = { status: 'now-showing', genre: '', language: '', search: '' };
 const MOVIES_LIMIT = 20;
 
 interface MoviesState {
@@ -45,24 +47,30 @@ export const useMoviesStore = create<MoviesState>((set, get) => ({
   resetFilters: () => set({ filters: MOVIES_DEFAULTS, page: 1 }),
 
   fetch: async () => {
+    // Only the newest request may update the list: switching filters quickly
+    // could otherwise let a slower, older response overwrite the current one.
+    const id = ++moviesRequest;
     set({ loading: true });
     const { filters, page } = get();
     try {
       const res = await moviesApi.list({
-        status: filters.status || undefined,
-        genre: filters.genre || undefined,
-        q: filters.search || undefined,
+        ...(filters.status ? { status: filters.status } : {}),
+        ...(filters.genre ? { genre: filters.genre } : {}),
+        ...(filters.language ? { language: filters.language } : {}),
+        ...(filters.search.trim() ? { q: filters.search.trim() } : {}),
         page,
         limit: MOVIES_LIMIT,
-      } as any);
+      });
+      if (id !== moviesRequest) return;
       set({ movies: res.movies, pagination: res.pagination as Pagination });
     } catch (err) {
-      console.error('Failed to fetch movies:', err);
+      if (id === moviesRequest) console.error('Failed to fetch movies:', err);
     } finally {
-      set({ loading: false });
+      if (id === moviesRequest) set({ loading: false });
     }
   },
 }));
+let moviesRequest = 0;
 
 // ── Theatres ──────────────────────────────────────────────────────────────────
 
@@ -98,20 +106,23 @@ export const useTheatresStore = create<TheatresState>((set, get) => ({
   resetFilters: () => set({ filters: THEATRES_DEFAULTS, page: 1 }),
 
   fetch: async (city) => {
+    const id = ++theatresRequest; // newest request wins (see movies)
     set({ loading: true });
     const { filters, page } = get();
     try {
       const res = await theatresApi.list({
         city: city ?? undefined,
-        q: filters.search || undefined,
+        q: filters.search.trim() || undefined,
         page,
         limit: THEATRES_LIMIT,
       });
+      if (id !== theatresRequest) return;
       set({ theatres: res.theatres, pagination: res.pagination as Pagination });
     } catch (err) {
-      console.error('Failed to fetch theatres:', err);
+      if (id === theatresRequest) console.error('Failed to fetch theatres:', err);
     } finally {
-      set({ loading: false });
+      if (id === theatresRequest) set({ loading: false });
     }
   },
 }));
+let theatresRequest = 0;

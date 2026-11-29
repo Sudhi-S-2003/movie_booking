@@ -24,12 +24,21 @@ export const getRedisConnection = (): Redis | null => {
       retryStrategy:        (times: number) => Math.min(times * 200, 5000),
     }) as Redis;
 
-    connection.on('error', (err: Error) => {
-      console.warn('[Redis] Connection error:', err.message);
+    // ioredis emits an error on every retry (every few seconds while Redis is
+    // down). Log once per outage, with a reason that is never blank, and again
+    // when it recovers. AggregateError (IPv4 + IPv6 refused) has an empty
+    // message, so fall back to its code.
+    let down = false;
+    connection.on('error', (err: Error & { code?: string; errors?: Array<{ code?: string }> }) => {
+      if (down) return;
+      down = true;
+      const reason = err.message || err.code || err.errors?.[0]?.code || err.name;
+      console.warn(`[Redis] Unavailable (${reason}). Queued jobs wait until it is back; retrying quietly. Set REDIS_URL to a reachable Redis.`);
     });
 
-    connection.on('connect', () => {
-      console.log('[Redis] Connected successfully');
+    connection.on('ready', () => {
+      console.log(down ? '[Redis] Reconnected' : '[Redis] Connected successfully');
+      down = false;
     });
 
     return connection;

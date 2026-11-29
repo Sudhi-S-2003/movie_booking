@@ -69,10 +69,12 @@ const pickRule = (rules: IPriceRule[], customerId: string | null, serviceKey: st
  * Quote the per-unit price of `serviceKey` for `user`, walking the reseller
  * chain from the platform down to the user.
  */
-export const quotePrice = async (user: ChainUser, serviceKey: string): Promise<PriceQuote> => {
+export const quotePrice = async (user: ChainUser, serviceKey: string, priceTier?: string): Promise<PriceQuote> => {
   const service = await getService(serviceKey);
   if (!service) throw Errors.notFound('Service');
-  const base = service.basePrice;
+  // A named tier picks its own base price; markups below apply on top unchanged.
+  const tier = priceTier ? service.priceTiers?.find((t) => t.key === priceTier) : undefined;
+  const base = tier ? tier.basePrice : service.basePrice;
   const rootId = await getRootId();
   const userId = String(user._id);
 

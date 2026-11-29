@@ -15,14 +15,40 @@ export const usageByService = async (userId: unknown, days = 30) =>
     { $sort: { total: -1 } },
   ]);
 
-export const listUsage = async (userId: unknown, page: number, limit: number, serviceKey?: string) => {
+export interface UsageFilters {
+  serviceKey?: string | undefined;
+  /** app | guest | api | bot */
+  channel?: string | undefined;
+  status?: string | undefined;
+  from?: Date | undefined;
+  to?: Date | undefined;
+}
+
+/**
+ * One account's usage, newest first, filtered in the database. Served by
+ * { userId, createdAt }, { userId, serviceKey, createdAt } and
+ * { userId, source.channel, createdAt }. `summary` totals the whole filtered
+ * set (not just this page), so the page can show "₹x across n charges".
+ */
+export const listUsage = async (userId: unknown, page: number, limit: number, f: UsageFilters = {}) => {
   const filter: Record<string, unknown> = { userId: oid(userId) };
-  if (serviceKey) filter.serviceKey = serviceKey;
-  const [items, total] = await Promise.all([
-    UsageRecord.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+  if (f.serviceKey) filter.serviceKey = f.serviceKey;
+  if (f.channel) filter['source.channel'] = f.channel;
+  if (f.status) filter.status = f.status;
+  if (f.from || f.to) filter.createdAt = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) };
+  const [items, total, sums] = await Promise.all([
+    UsageRecord.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     UsageRecord.countDocuments(filter),
+    UsageRecord.aggregate<{ amount: number; units: number }>([
+      { $match: filter },
+      { $group: { _id: null, amount: { $sum: '$total' }, units: { $sum: '$units' } } },
+    ]),
   ]);
-  return { items, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } };
+  return {
+    items,
+    summary: { amount: sums[0]?.amount ?? 0, units: sums[0]?.units ?? 0, count: total },
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  };
 };
 
 /** A reseller's earnings and customer activity over the last `days`. */

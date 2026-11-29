@@ -1,15 +1,14 @@
-import { motion, AnimatePresence } from 'framer-motion';
 import type { ReactNode } from 'react';
-import { EmptyState } from '../browse/EmptyState.js';
+import { Skeleton } from '../ui/index.js';
+import { EmptyState } from '../../features/movies/components/browse/EmptyState.js';
 
 interface BrowseLayoutProps {
-  /** Hero */
+  /** Header: rendered as "{title} {titleHighlight}" in sentence case. */
   title: string;
   titleHighlight: string;
   subtitle: string;
-  accentColor: 'blue' | 'pink';
 
-  /** Filter bar — rendered between hero and results */
+  /** Filter bar rendered between header and results */
   filterBar: ReactNode;
 
   /** Results state */
@@ -21,6 +20,8 @@ interface BrowseLayoutProps {
   /** Loading skeleton config */
   skeletonCount?: number;
   skeletonClassName?: string;
+  /** Grid classes for the skeleton; should match the results grid. */
+  gridClassName?: string;
 
   /** Result grid */
   children: ReactNode;
@@ -29,82 +30,42 @@ interface BrowseLayoutProps {
   pagination?: ReactNode;
 }
 
-const ACCENT = {
-  blue: { bg: 'bg-accent-blue/5', text: 'text-accent-blue' },
-  pink: { bg: 'bg-accent-pink/5', text: 'text-accent-pink' },
-};
-
 export const BrowseLayout = ({
   title,
   titleHighlight,
   subtitle,
-  accentColor,
   filterBar,
   loading,
   isEmpty,
   emptyMessage,
   onReset,
   skeletonCount = 8,
-  skeletonClassName = 'h-64 rounded-[50px]',
+  skeletonClassName = 'h-48 rounded-card',
+  gridClassName = 'grid grid-cols-1 gap-4 md:grid-cols-2',
   children,
   pagination,
-}: BrowseLayoutProps) => {
-  const accent = ACCENT[accentColor];
+}: BrowseLayoutProps) => (
+  <div className="space-y-6 pb-16">
+    <header className="pt-2">
+      <h1 className="text-2xl font-semibold text-ink sm:text-[1.75rem]">
+        {title} {titleHighlight.toLowerCase()}
+      </h1>
+      <p className="mt-1 max-w-xl text-sm text-muted">{subtitle}</p>
+    </header>
 
-  return (
-    <div className="pb-32 space-y-10">
-      {/* ── Hero ── */}
-      <section className="relative h-[38vh] -mx-4 sm:-mx-6 lg:-mx-8 overflow-hidden rounded-b-[80px] shadow-2xl flex items-center">
-        <div className={`absolute inset-0 ${accent.bg} backdrop-blur-3xl`} />
-        <div className="absolute inset-0 bg-gradient-to-r from-background via-background/60 to-transparent z-10" />
+    <section>{filterBar}</section>
 
-        <div className="relative z-20 max-w-7xl mx-auto px-10 w-full">
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="space-y-4"
-          >
-            <h1 className="text-6xl sm:text-8xl font-bold uppercase tracking-tighter text-white leading-[0.85]">
-              {title} <br />
-              <span className={accent.text}>{titleHighlight}</span>
-            </h1>
-            <p className="text-gray-400 font-medium max-w-sm italic">{subtitle}</p>
-          </motion.div>
+    <section className="space-y-6" aria-busy={loading}>
+      {loading ? (
+        <div className={gridClassName}>
+          {Array.from({ length: skeletonCount }, (_, i) => <Skeleton key={i} className={skeletonClassName} />)}
         </div>
-      </section>
-
-      {/* ── Filter bar ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {filterBar}
-      </section>
-
-      {/* ── Results ── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        <AnimatePresence mode="wait">
-          {loading ? (
-            <motion.div
-              key="loading"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="grid grid-cols-1 md:grid-cols-2 gap-8"
-            >
-              {[...Array(skeletonCount)].map((_, i) => (
-                <div key={i} className={`bg-white/5 animate-pulse ${skeletonClassName}`} />
-              ))}
-            </motion.div>
-          ) : isEmpty ? (
-            <EmptyState key="empty" message={emptyMessage} onReset={onReset} />
-          ) : (
-            <motion.div key="results" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              {children}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Pagination sits below results (hidden during load/empty) */}
-        {!loading && !isEmpty && pagination}
-      </section>
-    </div>
-  );
-};
+      ) : isEmpty ? (
+        <EmptyState message={emptyMessage} onReset={onReset} />
+      ) : (
+        children
+      )}
+      {!loading && !isEmpty && pagination}
+    </section>
+  </div>
+);

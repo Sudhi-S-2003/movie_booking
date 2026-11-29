@@ -75,17 +75,41 @@ Customer price  = reseller price + reseller's customer markup (pricing.customer_
 | Unlimited (super admin) | Recorded at base price; never blocked or debited. |
 
 * Every charge has an **idempotency key** (unique index), so retries never double-charge.
-* `UsageRecord` stores the full breakdown: base price, unit price, per-hop markups, platform amount, total, amount debited, mode and status.
+* Units may be fractional in steps of **0.125**. Each share (platform, every reseller) is rounded to whole micros and the total is their sum, so what the customer pays always equals what everyone receives.
+* `UsageRecord` stores the full breakdown: base price, unit price, per-hop markups, platform amount, total, amount debited, mode and status, plus:
+  * `priceTier` (e.g. chat `guest`, `group-lt25`) and `source` (`app` | `guest` | `api` | `bot`, with conversation and a label such as the guest's name);
+  * `balanceBefore` / `balanceAfter`: the prepaid wallet (goes down) or the postpaid current bill (goes up); `null` for unlimited.
+* The usage page filters by service, source, status and date in the database (indexes `{userId, serviceKey, createdAt}` and `{userId, source.channel, createdAt}`) and shows totals for the whole filtered set.
 
-**Postpaid cycle** (`invoice.service.ts`):
+**Price tiers** (`catalog.registry.ts` → `services.priceTiers`): a service can have several base prices; each charge names its tier and markups apply on top unchanged. Chat uses them:
 
-* The worker closes due cycles hourly. Staff can also trigger a run (`POST /api/billing/cycles/run`), and managers can invoice one account early.
-* An invoice moves the amount from `unbilled` to `outstanding`.
+| Chat tier | Base per unit |
+|---|---|
+| 1:1 (and chatbot chats) | ₹0.00756 |
+| Guest link (both sides) | ₹0.00456 |
+| Group < 5 / 5–24 / 25–99 / 100–499 / 500+ | ₹0.01756 / 0.02756 / 0.03756 / 0.04756 / 0.05757 |
+
+A group's tier is **fixed per IST calendar month** (`Conversation.priceTierLock`), taken from its size at the month's first message.
+
+**Chat units** (`billing/chatUnits.ts`): text by size bands — ≤100 chars 1, ≤250 2, ≤500 3, ≤1,000 4, ≤2,000 5, ≤5,000 7, ≤10,000 9, ≤20,000 10, ≤25,000 15, ≤30,000 20, ≤1 lakh 35, then +5 per extra lakh (1 crore max = 530). Emoji 0.5, contact/location/date/event card 1.25, image 2 each, file 3 each (captions add their text units). Long text is sent in 1-lakh-character chunks.
+
+**Guest-link limits** (`chat/services/guestAllowance.ts`): guest chats are billed to the link's owner and sit on public pages, so each guest conversation is limited to `GUEST_CHAT_PER_MINUTE` (300) and `GUEST_CHAT_PER_HOUR` (10,000) messages, and an owner can set a daily guest-chat budget (`BillingAccount.guestDailyCap`, IST day) on the billing page. Signed-in users are never limited.
+
+**Postpaid cycle** (`invoice.service.ts`, `billingJobs.ts`):
+
+* A billing job runs **hourly in the API server and the worker** (a lock in `job_locks` keeps it to one process). Each run:
+  1. closes due cycles into invoices: the current bill (`unbilled`) resets to 0 and the invoice total goes to `outstanding`;
+  2. auto-pays unpaid invoices from the wallet when it can cover them (also after a later top-up);
+  3. sends one reminder 3 days before the due date (`INVOICE_DUE_DAYS` = 15 after issue);
+  4. freezes spending on overdue invoices (`frozenReason: 'overdue'`).
+* Staff can also trigger a run (`POST /api/billing/cycles/run`), and managers can invoice one account early.
 * Payment methods:
   * `wallet`: the customer pays from its own balance.
   * `provider`: the customer's reseller collected the money and pays everything except its own margin.
   * `offline`: staff record an external payment, with a reference.
-* Paying settles the pending reseller earnings into their wallets.
+* Paying settles the pending reseller earnings into their wallets and lifts an `overdue` freeze once no overdue invoice remains. A staff (`manual`) freeze is never lifted by a payment, and lifting a manual freeze keeps the account frozen as `overdue` while an overdue invoice is unpaid.
+
+**Invoices and GST** (`gst.ts`): GST is added only when `PLATFORM_GSTIN` is set — CGST + SGST (half the rate each) when the buyer's GSTIN is from the same state or the buyer has none, IGST otherwise (`GST_RATE_PERCENT`, default 18). Invoices store `subtotal`, `tax`, `total`, and seller/buyer snapshots (name, GSTIN, address; customers set theirs on the billing page). Numbers run per Indian financial year from 1 April: `INV/2026-27/000001` (counter in `counters`, incremented inside the issuing transaction, so no gaps). The billing page prints any invoice (browser "Save as PDF"). *Have the tax rules reviewed by an accountant; reseller customers are currently invoiced by the platform, and prepaid top-ups produce no tax invoice.*
 
 **Wallet operations**:
 
@@ -110,33 +134,50 @@ Customer price  = reseller price + reseller's customer markup (pricing.customer_
 
 ## 6. Folder structure
 
+Everything a service owns lives in one folder, on both sides. Shared code is kept apart from service code.
+
 ```
 server/src/
-  core/http/          errors (typed ApiError factories), asyncHandler, zod parse, response helpers
-  db/                 systemContext (protected writes), transaction helper
+  core/http/        ApiError + typed factories, error middleware, asyncHandler, zod parse, response helpers
+  core/messaging/   message paging + read-cursor helpers shared by chat and support
+  db/               systemContext (protected writes), transaction helper, seed
+  middleware/       cross-cutting: auth (JWT + portal check), rate limiting
+  socket/           socket.io bootstrap and auth (channels live in their modules)
+  utils/            generic helpers (signature/HMAC, safeFetch, safeRegex, pagination, …)
+  models/           shared models: user, rate limit
   modules/
-    access/           roles → permissions, canManageUser, requirePermission
-    accounts/         self-service, user management, reseller applications (schemas/service/controller/routes)
-    audit/            append-only audit log
-    auth/             auth schemas
-    billing/          models, pricing, charge, wallet, invoices, reports, meter, routes
-    catalog/          service registry, entitlements, requireService
-    movies/           seat pricing, theatre ownership
-    platform/         super admin bootstrap
-    support/          ticket access (guest tokens)
-  controllers/ routes/ services/ models/   existing service modules (being migrated into modules/)
-  utils/              safeFetch (SSRF-safe), safeRegex, signature (HMAC), object helpers
-server/test/          integration tests (real MongoDB replica set)
+    access/  accounts/  audit/  tenancy/  platform/        platform core
+    auth/  apiKeys/  authService/                          identity, API keys, captcha API + OAuth provider
+    catalog/  billing/                                     services, entitlements, pricing, wallets, invoices
+    chat/  chatbot/  support/  integrations/  notifications/
+    codeShare/  linkShare/  urlPreview/  image/
+    movies/  social/
+      ├─ <name>.routes.ts       HTTP routes
+      ├─ <name>.controller.ts   request/response only
+      ├─ <name>.service.ts      business logic
+      ├─ <name>.schemas.ts      zod validation (newer modules)
+      ├─ models/                Mongoose models owned by the module
+      └─ socket/                realtime channels owned by the module
+server/test/        integration tests against a real MongoDB replica set
 
 client/src/
-  features/           platform features: account, admin, billing, customers, pricing, services, platform (shared UI/hooks/nav)
-  providers/          BillingProvider + context
-  services/api/       single axios client + platform.api.ts
-  types/platform.ts   shared platform types
-  utils/money.ts      micros ↔ display
+  features/<feature>/     pages, components, hooks for one feature
+    account  admin  apiKeys  auth  billing  chat  chatbot  codeShare  customers  developer
+    integrations  movies  oauth  platform  pricing  services  social  support  tenancy
+  components/             shared UI only: common, dashboard, layout, notifications, sidebar, ui
+  layouts/  routes/       app shell and routing
+  providers/  store/      global state (billing context, auth/session stores)
+  services/api/           the single axios client + one API module per backend area
+  services/socket/        socket.io transport
+  types/  utils/  config/ shared types, helpers, configuration
 ```
 
-New platform code is feature-modular. The older service modules (chat, chatbot, code share, movies, social) still use the flat `controllers/ routes/ services/` layout and should move into `modules/<service>/` one at a time.
+To add a service:
+1. Add an entry to `modules/catalog/catalog.registry.ts`.
+2. Create `modules/<service>/` and mount its router behind `requireService` in `app.ts`.
+3. Meter billable work with `meterOrReject`.
+4. Add `client/src/features/<service>/`.
+5. Add its endpoints to `features/developer/apiCatalog.ts` so the API reference documents them.
 
 ## 7. Audit findings fixed in this pass
 
@@ -193,16 +234,24 @@ DISABLE_RATE_LIMIT=1 npm test
 * **Duplicated frontend code:** `components/chat` and `components/support` are forked copies, and code-share v1/v2 overlap. `codeshare-web/` is an unused Next.js copy of the v1 viewer; confirm before deleting.
 * **Client debt:** the client still has pre-existing lint errors in older files, no route-level code splitting, and tokens kept in `localStorage`. Moving to httpOnly cookies needs a CSRF strategy.
 * **Old admin pages:** `AdminUsers` (movie-era) remains alongside the new Accounts page; remove it once the new page covers moderation needs.
-* **Socket.io:** no Redis adapter yet, which is needed for more than one API instance. Guest support tickets don't get live socket updates (they re-fetch).
+* **Socket.io:** the `@socket.io/redis-adapter` is attached when Redis is reachable (`socket/index.ts`), so multiple API instances share rooms; if Redis is down at boot the node falls back to single-node mode (logged). Sticky sessions are still required when long-polling is allowed.
 * **Leaked key:** rotate it. Then, to purge history, run `scripts/purge-leaked-credentials.sh` after committing, and force-push yourself.
 
 ## 10. Deployment checklist
 
-- [ ] Set `JWT_SECRET` and `SIGNING_SECRET` (≥32 random chars each).
+- [ ] Set `JWT_SECRET`, `SIGNING_SECRET` and `WEBHOOK_SECRET_KEY` (≥32 random chars each; `WEBHOOK_SECRET_KEY` is required in production).
 - [ ] Set `SUPER_ADMIN_EMAIL` and, for first boot only, `SUPER_ADMIN_PASSWORD`. Change the password after first login.
 - [ ] Run MongoDB as a replica set (`docker-compose.yml` does this).
 - [ ] Set `TRUST_PROXY_HOPS` to the number of proxies in front of the API.
 - [ ] Set `FRONTEND_URL` and `CORS_EXTRA_ORIGINS` for any reseller domains.
-- [ ] Run the worker process (it handles notifications and postpaid billing cycles).
+- [ ] Run the worker process for notification and webhook queues (postpaid billing also runs inside the API server, so it works without the worker).
 - [ ] Rotate the leaked API key; purge history if required.
 - [ ] Set base prices and statuses in Pricing → Service catalog before onboarding resellers.
+
+## Chat & support
+
+The chat, support messaging, outbound webhooks and realtime layer are documented in [chat/README.md](./chat/README.md). It covers authentication, the data model, the REST API, webhooks, Socket.io and operations.
+
+## Chatbots
+
+The Chatbot v2 module (builder, runtime engine, bindings, live-agent handoff, previews) is documented in [chatbot/README.md](./chatbot/README.md), with its data model, REST API and realtime contract alongside.

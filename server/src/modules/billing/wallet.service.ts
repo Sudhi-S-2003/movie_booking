@@ -8,9 +8,9 @@ import { Errors } from '../../core/http/errors.js';
 import { canManageUser, hasPermission, type AccessSubject } from '../access/access.service.js';
 import { Permission } from '../access/access.constants.js';
 import { audit } from '../audit/audit.service.js';
-import { BillingAccount, LedgerEntry } from './billing.models.js';
+import { BillingAccount, Invoice, LedgerEntry } from './billing.models.js';
 import { ensureBillingAccount, postEntry } from './billingAccount.service.js';
-import { LedgerKind } from './billing.constants.js';
+import { InvoiceStatus, LedgerKind } from './billing.constants.js';
 
 type Actor = AccessSubject & Pick<IUser, 'name'>;
 type Ctx = Pick<Request, 'user' | 'ip' | 'socket' | 'headers'>;
@@ -99,6 +99,13 @@ export const setFrozen = async (ctx: Ctx, actor: Actor, targetId: string, frozen
   if (!hasPermission(actor, Permission.USERS_SUSPEND)) throw Errors.forbidden();
   const target = await loadManagedTarget(actor, targetId);
   await ensureBillingAccount(target);
-  await BillingAccount.updateOne({ userId: target._id }, { $set: { state: frozen ? 'frozen' : 'active' } });
-  await audit(ctx, { action: frozen ? 'billing.freeze' : 'billing.unfreeze', targetType: 'user', targetId, targetAncestors: target.ancestors });
+  // Lifting a manual freeze never hides an unpaid overdue invoice: the account
+  // stays frozen with reason 'overdue' until it is paid (offline payments count).
+  const overdue = !frozen && !!(await Invoice.exists({ userId: target._id, status: InvoiceStatus.ISSUED, dueAt: { $lte: new Date() } }));
+  const next = frozen
+    ? { state: 'frozen', frozenReason: 'manual' }
+    : overdue ? { state: 'frozen', frozenReason: 'overdue' } : { state: 'active', frozenReason: null };
+  await BillingAccount.updateOne({ userId: target._id }, { $set: next });
+  await audit(ctx, { action: frozen ? 'billing.freeze' : 'billing.unfreeze', targetType: 'user', targetId, targetAncestors: target.ancestors, changes: { result: next } });
+  return next;
 };

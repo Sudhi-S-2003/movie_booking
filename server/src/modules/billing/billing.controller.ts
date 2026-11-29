@@ -14,7 +14,7 @@ import * as Pricing from './pricingAdmin.service.js';
 import * as Reports from './reports.service.js';
 import { Invoice } from './billing.models.js';
 import {
-  pageQuerySchema, transferSchema, topUpSchema, adjustSchema, configureBillingSchema, markupSchema,
+  pageQuerySchema, transferSchema, topUpSchema, adjustSchema, configureBillingSchema, markupSchema, mySettingsSchema,
   customerMarkupSchema, payInvoiceSchema, quoteQuerySchema, invoiceQuerySchema,
 } from './billing.schemas.js';
 
@@ -30,6 +30,34 @@ const viewableUser = async (req: Request) => {
 };
 
 // ── Own account ─────────────────────────────────────────────────────────────
+/** PUT /billing/settings: the account owner's own settings (e.g. daily guest-chat budget). */
+export const updateMySettings = asyncHandler(async (req, res) => {
+  const actor = actorOf(req);
+  const body = parse(mySettingsSchema, req.body ?? {});
+  const account = await ensureBillingAccount(actor);
+  if (body.guestDailyCap !== undefined) account.guestDailyCap = body.guestDailyCap;
+  if (body.billingName !== undefined) account.billingName = body.billingName;
+  if (body.billingAddress !== undefined) account.billingAddress = body.billingAddress;
+  if (body.gstin !== undefined) account.gstin = body.gstin;
+  await account.save();
+  ok(res, toAccountSummary(account));
+});
+
+/** GET /billing/invoices/:id: one invoice (owner, their resellers, or billing staff). */
+export const getInvoice = asyncHandler(async (req, res) => {
+  const actor = actorOf(req);
+  const id = String(req.params.id);
+  if (!mongoose.isValidObjectId(id)) throw Errors.notFound('Invoice');
+  const invoice = await Invoice.findById(id).populate('userId', 'name username').lean();
+  if (!invoice) throw Errors.notFound('Invoice');
+  const ownerId = String((invoice.userId as { _id?: unknown })?._id ?? invoice.userId);
+  const allowed = hasPermission(actor, Permission.BILLING_READ_ALL)
+    || ownerId === String(actor._id)
+    || (invoice.ancestors ?? []).some((a) => String(a) === String(actor._id));
+  if (!allowed) throw Errors.notFound('Invoice');
+  ok(res, invoice);
+});
+
 export const mySummary = asyncHandler(async (req, res) => {
   const actor = actorOf(req);
   const account = await ensureBillingAccount(actor);
@@ -43,7 +71,7 @@ export const myLedger = asyncHandler(async (req, res) => {
 });
 export const myUsage = asyncHandler(async (req, res) => {
   const q = parse(pageQuerySchema, req.query);
-  ok(res, await Reports.listUsage(actorOf(req)._id, q.page, q.limit, q.serviceKey));
+  ok(res, await Reports.listUsage(actorOf(req)._id, q.page, q.limit, q));
 });
 export const quote = asyncHandler(async (req, res) => {
   const q = parse(quoteQuerySchema, req.query);
@@ -114,7 +142,7 @@ export const userLedger = asyncHandler(async (req, res) => {
 export const userUsage = asyncHandler(async (req, res) => {
   const target = await viewableUser(req);
   const q = parse(pageQuerySchema, req.query);
-  ok(res, await Reports.listUsage(target._id, q.page, q.limit, q.serviceKey));
+  ok(res, await Reports.listUsage(target._id, q.page, q.limit, q));
 });
 export const configureUserBilling = asyncHandler(async (req, res) => {
   const actor = actorOf(req);
@@ -124,8 +152,9 @@ export const configureUserBilling = asyncHandler(async (req, res) => {
   ok(res, toAccountSummary(account));
 });
 export const freezeUser = asyncHandler(async (req, res) => {
-  await Wallet.setFrozen(req, actorOf(req), String(req.params.id), req.body?.frozen !== false);
-  ok(res, { frozen: req.body?.frozen !== false });
+  const result = await Wallet.setFrozen(req, actorOf(req), String(req.params.id), req.body?.frozen !== false);
+  // frozen stays true when an overdue invoice is still unpaid (reason 'overdue').
+  ok(res, { frozen: result.state === 'frozen', reason: result.frozenReason });
 });
 
 // ── Pricing ─────────────────────────────────────────────────────────────────

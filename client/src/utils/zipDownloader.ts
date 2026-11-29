@@ -1,4 +1,4 @@
-import { toast } from '../utils/toast.js';
+import { toast } from './toast.js';
 
 export interface DbFileItem {
   path: string;

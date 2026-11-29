@@ -43,6 +43,16 @@ export const syncCatalog = async (): Promise<void> => {
       ),
     ),
   );
+  // Tiers added to the registry later reach existing services once (never
+  // overwriting tiers an admin already has).
+  await Promise.all(
+    SERVICE_REGISTRY.filter((def) => def.defaultPriceTiers?.length).map((def) =>
+      Service.updateOne(
+        { key: def.key, $or: [{ priceTiers: { $exists: false } }, { priceTiers: { $size: 0 } }] },
+        { $set: { priceTiers: def.defaultPriceTiers!.map((t) => ({ ...t, basePrice: Math.round(t.basePrice) })) } },
+      ),
+    ),
+  );
   invalidateCatalogCache();
 };
 

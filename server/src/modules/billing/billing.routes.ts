@@ -11,12 +11,14 @@ billingRouter.use(isAuthenticated);
 
 // Own account
 billingRouter.get('/summary', C.mySummary);
+billingRouter.put('/settings', C.updateMySettings);
 billingRouter.get('/ledger', C.myLedger);
 billingRouter.get('/usage', C.myUsage);
 billingRouter.get('/quote', C.quote);
 
 // Invoices
 billingRouter.get('/invoices', C.listInvoices);
+billingRouter.get('/invoices/:id', C.getInvoice);
 billingRouter.post('/invoices/:id/pay', C.payInvoice);
 billingRouter.post('/cycles/run', requirePermission(Permission.BILLING_MANAGE), C.runBillingCycle);
 

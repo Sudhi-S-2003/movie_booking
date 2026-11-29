@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
-import { Showtime } from '../../models/showtime.model.js';
-import { Screen } from '../../models/screen.model.js';
+import { Showtime } from './models/showtime.model.js';
+import { Screen } from './models/screen.model.js';
 import { PricingTier } from '../../constants/enums.js';
 
 /** Default ticket price per seat tier (INR) when a showtime has no override. */
