@@ -52,6 +52,12 @@ export interface IConversation {
     name:  string;
     email: string;
     /**
+     * Dedup key for find-or-create: the caller's opaque `externalId` when it
+     * sends one, otherwise the lower-cased email. With an externalId, knowing
+     * a visitor's email is not enough to reach their conversation.
+     */
+    key?: string;
+    /**
      * Stable guest identity (see `deriveGuestId`). Set lazily on the first
      * signed-link request. Keys the guest's read cursor, longtext uploads and
      * message ownership — `name` is display-only.
@@ -110,6 +116,7 @@ const ConversationSchema = new Schema<IConversation>(
       _id:   false,
       name:  { type: String, trim: true },
       email: { type: String, trim: true, lowercase: true },
+      key:   { type: String },
       guestId: { type: String },
     },
     linkVersion: { type: Number, default: 0, min: 0 },
@@ -146,11 +153,14 @@ ConversationSchema.index(
 // For system-conversation dedup (one bucket per recipient + title). The
 // per-recipient gate happens application-side via ConversationParticipant.
 ConversationSchema.index({ type: 1, title: 1 });
-// For API-driven conversation dedup (one bucket per owner + external email).
+// API-driven conversation dedup: one conversation per owner + key
+// (the caller's externalId, or the email when none is sent).
 ConversationSchema.index(
-  { type: 1, createdBy: 1, 'externalUser.email': 1 },
+  { type: 1, createdBy: 1, 'externalUser.key': 1 },
   { unique: true, partialFilterExpression: { type: 'api' } },
 );
+// Owner looking up a visitor's chats by email (several when externalIds are used).
+ConversationSchema.index({ type: 1, createdBy: 1, 'externalUser.email': 1 });
 
 // ─── ChatMessage ─────────────────────────────────────────────────────────────
 

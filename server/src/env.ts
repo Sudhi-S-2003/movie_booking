@@ -23,7 +23,7 @@ const envSchema = z
     /** Deployment stage. `staging` enables the one-time database reset + reseed on start. */
     RUNNING_ENV: z.enum(['development', 'staging', 'production']).default('staging'),
     /** Change to run the staging reset again (each id runs once per database). */
-    STAGING_RESET_ID: z.string().min(1).default('v1'),
+    STAGING_RESET_ID: z.string().min(1).default('v2'),
     /** Password for seeded demo accounts. */
     SEED_USER_PASSWORD: z.string().min(8).default('Demo@12345'),
     PORT: z.coerce.number().int().positive().default(5000),
@@ -62,6 +62,13 @@ const envSchema = z
      * old-key secrets keep working until their secret is rotated.
      */
     WEBHOOK_SECRET_KEY: optional(z.string()),
+    /**
+     * Optional chat API key kept in sync on every start, owned by the super
+     * admin (see apiKey.bootstrap.ts). Lets external sites keep fixed
+     * credentials across staging resets. Set both or neither.
+     */
+    CHAT_API_KEY: optional(z.string().regex(/^ak_[A-Za-z0-9_-]{16,64}$/, 'must look like ak_ followed by 16-64 letters, digits, "-" or "_"')),
+    CHAT_API_SECRET: optional(z.string().min(32, 'must be at least 32 characters').max(200)),
     WEBHOOK_SECRET_KEY_PREVIOUS: optional(z.string()),
   })
   .superRefine((v, ctx) => {

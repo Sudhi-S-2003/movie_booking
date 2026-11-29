@@ -270,7 +270,9 @@ Billing uses the length computed on the server: head plus all chunks. Completion
 Headers: `x-api-key`, `x-api-secret`. Requires the Chat service on the key owner. **These routes use the `{success, data}` envelope.**
 
 ### POST `/api/public/chat/conversation`
-Body `{name, email, expiryMinutes?: number (1..10080, default 5)}`. Finds or creates the `api` conversation for this (owner, email) pair.
+Body `{name, email, externalId?: string (16-64 of A-Z a-z 0-9 - _), expiryMinutes?: number (1..10080, default 5)}`. Finds or creates the `api` conversation for this owner and **key**: the `externalId` when sent, otherwise the email (stored as `externalUser.key`, unique per owner).
+
+Send a random `externalId` per chat whenever end users type their own email (for example a website contact form). Without it, anyone who enters a visitor's email gets a signed link to that visitor's existing conversation. With it, the same email can have several conversations, and only the caller who holds the id can find one again (then use `/signed-url` with the conversation id).
 ```json
 { "success": true, "data": {
   "conversation": { "_id": "674f...", "type": "api", "publicName": "api-...", "createdBy": "674b...",

@@ -188,19 +188,25 @@ export const createGroupConversation = async ({
  * Find the existing API-driven conversation between an owner and an
  * external email.
  */
-const findApiBetween = async (createdBy: IdLike, email: string) => {
+const findApiByKey = async (createdBy: IdLike, key: string) => {
   return Conversation.findOne({
     type: 'api',
     createdBy: toObjectId(createdBy),
-    'externalUser.email': email.toLowerCase(),
+    'externalUser.key': key,
   }).lean();
 };
+
+/** Dedup key: the caller's opaque externalId, else the lower-cased email. */
+const apiKeyOf = (externalUser: { email: string; externalId?: string | undefined }) =>
+  externalUser.externalId ? `id:${externalUser.externalId}` : `email:${externalUser.email.trim().toLowerCase()}`;
 
 interface CreateApiArgs {
   createdBy: IdLike;
   externalUser: {
     name:  string;
     email: string;
+    /** Caller's opaque id for this chat; when set it, not the email, is the dedup key. */
+    externalId?: string | undefined;
   };
 }
 
@@ -214,7 +220,8 @@ export const createApiConversation = async ({
   conversation: LeanConversation;
   existing:     boolean;
 }> => {
-  const existing = await findApiBetween(createdBy, externalUser.email);
+  const key = apiKeyOf(externalUser);
+  const existing = await findApiByKey(createdBy, key);
   if (existing) return { conversation: existing as unknown as LeanConversation, existing: true };
 
   const created = await retryOnSlugCollision(() =>
@@ -226,6 +233,7 @@ export const createApiConversation = async ({
       externalUser: {
         name:  externalUser.name.trim(),
         email: externalUser.email.trim().toLowerCase(),
+        key,
       },
     }),
   );

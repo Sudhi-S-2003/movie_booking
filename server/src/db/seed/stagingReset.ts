@@ -15,12 +15,20 @@ export const runStagingResetOnce = async (): Promise<boolean> => {
   const key = `staging-reset:${env.STAGING_RESET_ID}`;
   const db = mongoose.connection.db;
   if (!db) throw new Error('Database not connected');
-  if (await db.collection(COLLECTION).findOne({ key })) return false;
+  const done = await db.collection(COLLECTION).findOne({ key });
+  if (done) {
+    console.log(`ℹ️  Staging reset "${env.STAGING_RESET_ID}" already ran on ${new Date(done.ranAt).toISOString()}; skipping. Set a new STAGING_RESET_ID to reset again.`);
+    return false;
+  }
 
-  console.warn(`⚠️  RUNNING_ENV=staging: wiping and reseeding the database (reset id "${env.STAGING_RESET_ID}")`);
+  // Full reset: dropDatabase removes every collection, document and index
+  // (including indexes from old schemas), then syncIndexes rebuilds the
+  // current ones before the seed writes anything.
+  console.warn(`⚠️  RUNNING_ENV=staging: dropping the whole database and reseeding (reset id "${env.STAGING_RESET_ID}")`);
+  const started = Date.now();
   await wipeAndSeed(env.SEED_USER_PASSWORD);
   // Written after the wipe (dropDatabase would remove it otherwise).
   await db.collection(COLLECTION).updateOne({ key }, { $set: { key, ranAt: new Date() } }, { upsert: true });
-  console.log('✅ Staging reset complete');
+  console.log(`✅ Staging reset complete in ${Math.round((Date.now() - started) / 1000)}s`);
   return true;
 };

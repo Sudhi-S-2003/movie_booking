@@ -8,6 +8,7 @@ import { Session } from './modules/auth/models/session.model.js';
 import { syncCatalog } from './modules/catalog/entitlement.service.js';
 import { bootstrapSuperAdmin } from './modules/platform/superAdmin.bootstrap.js';
 import { ensureUnlimitedWallet } from './modules/billing/billingAccount.service.js';
+import { ensureConfiguredChatKey } from './modules/apiKeys/apiKey.bootstrap.js';
 import { UserRole } from './constants/enums.js';
 import { runStagingResetOnce } from './db/seed/stagingReset.js';
 import { warmWebhookQueue } from './modules/webhooks/webhook.queue.js';
@@ -27,7 +28,10 @@ const prepare = async () => {
   await syncCatalog();
   await bootstrapSuperAdmin();
   const root = await User.findOne({ role: UserRole.SUPER_ADMIN, isProtected: true }).select('_id');
-  if (root) await ensureUnlimitedWallet(root._id);
+  if (root) {
+    await ensureUnlimitedWallet(root._id);
+    await ensureConfiguredChatKey(root._id);
+  }
   // Presence flags from a previous process are stale.
   await Promise.all([User.updateMany({}, { isOnline: false }), Session.updateMany({}, { isOnline: false })]);
 };

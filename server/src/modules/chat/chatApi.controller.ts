@@ -38,10 +38,14 @@ import { publishWebhookEvent } from '../webhooks/webhook.publisher.js';
 
 export const createChatConversation = async (req: Request, res: Response) => {
   try {
-    const { name, email } = req.body ?? {};
+    const { name, email, externalId } = req.body ?? {};
 
     if (!name || !email || typeof name !== 'string' || typeof email !== 'string') {
       return res.status(400).json({ success: false, code: 'BAD_REQUEST', message: 'Name and email are required' });
+    }
+    // Optional opaque id from the caller (e.g. a random id per website chat).
+    if (externalId !== undefined && (typeof externalId !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(externalId))) {
+      return res.status(400).json({ success: false, code: 'BAD_REQUEST', message: 'externalId must be 16-64 letters, digits, "-" or "_"' });
     }
 
     const apiKeyUser = req.user;
@@ -51,7 +55,7 @@ export const createChatConversation = async (req: Request, res: Response) => {
 
     const { conversation, existing } = await createApiConversation({
       createdBy: apiKeyUser._id,
-      externalUser: { name, email },
+      externalUser: { name, email, ...(externalId ? { externalId } : {}) },
     });
 
     const conversationId = String(conversation._id);
